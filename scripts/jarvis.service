@@ -1,0 +1,33 @@
+[Unit]
+Description=JARVIS — Türkçe sesli AI masaüstü asistanı
+# Ses ve masaüstü oturumu hazır olmadan başlamasın
+After=graphical-session.target pipewire.service ydotoold.service
+PartOf=graphical-session.target
+Wants=ydotoold.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Belgeler/jarvis
+ExecStart=%h/.local/bin/uv run jarvis
+Restart=on-failure
+RestartSec=5
+# Sürekli çöküyorsa sonsuz döngüye girme
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+Environment=PYTHONUNBUFFERED=1
+Environment=YDOTOOL_SOCKET=%t/.ydotool_socket
+
+# Sertleştirme: JARVIS'in yapması gerekmeyen şeyleri engelle.
+# NoNewPrivileges, model bir şekilde sudo/setuid ikili çalıştırmayı denerse
+# yetki yükseltmesini imkânsız kılar.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# Not: ProtectHome kullanılamaz — JARVIS ~/Belgeler gibi izinli kökleri okur.
+
+[Install]
+WantedBy=graphical-session.target

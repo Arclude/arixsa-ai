@@ -1,0 +1,84 @@
+# JARVIS ana yapılandırması
+# Sırlar burada DEĞİL — ~/.config/jarvis/secrets.env dosyasında.
+
+[audio]
+# Boş string = PipeWire varsayılan cihazı. `wpctl status` ile isim görebilirsin.
+input_device = ""
+output_device = ""
+sample_rate = 16000        # openWakeWord ve Deepgram 16kHz bekler
+frame_ms = 80              # yakalama çerçevesi (openWakeWord 1280 örnek = 80ms sever)
+
+[wake]
+model = "hey_jarvis"       # openWakeWord hazır modeli — eğitim gerekmez
+threshold = 0.5            # yükselt = daha az yanlış tetikleme
+cooldown_s = 2.0           # tetikleme sonrası yeniden tetiklenmeme süresi
+# "onnx" zorunlu: tflite-runtime 2.14 NumPy 1.x'e karşı derlenmiş ve
+# NumPy 2.x ile çöküyor (_ARRAY_API not found). Bkz. docs/kararlar.md K-007
+inference_framework = "onnx"
+beep_on_wake = true
+
+[vad]
+threshold = 0.5
+silence_ms = 700           # bu kadar sessizlik = konuşma bitti
+prespeech_ms = 300         # tetiklemeden önceki sesi de gönder (ilk hece kaçmasın)
+max_utterance_s = 20       # güvenlik tavanı
+
+[stt]
+provider = "deepgram"
+model = "nova-3"
+language = "tr"
+# Deepgram keyterm prompting: yanlış duyulan özel adları buraya ekle
+keyterms = ["Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
+
+[tts]
+provider = "elevenlabs"
+model = "eleven_flash_v2_5"      # ~75ms, Türkçe destekli
+voice_id = ""                    # ZORUNLU: elevenlabs.io'dan Türkçe bir ses seç
+output_format = "pcm_16000"      # PCM = mp3 çözücü gerekmez
+speak_first_sentence_early = true  # ilk cümle tamamlanınca seslendirmeye başla
+cache_enabled = true             # sık cevaplar diske yazılır (maliyet $0)
+
+[brain]
+model = "claude-opus-5"
+# Sesli asistanda gecikme kritik: effort=low + adaptive thinking.
+# DİKKAT: thinking KAPATILMAZ — Opus 5'te thinking kapalıyken araç çağrıları
+# düz metin olarak yazılıp sessizce çalışmayabiliyor.
+effort = "low"
+max_tokens = 2048
+max_tool_iterations = 8
+prompt_cache = true
+# Daha ucuz/hızlı alternatif: "claude-sonnet-5"
+
+[router]
+# Hızlı yol: katalogdaki komutlar LLM'e hiç gitmez (~50ms, $0).
+# Kapatılırsa her komut doğrudan Claude'a gider (daha yavaş, daha pahalı, aynı sonuç).
+enabled = true
+embedding_model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+# Ampirik ayar: 0.70-0.80 bandında 13/13 doğru + 0 zararlı eşleşme ölçüldü.
+# Yükseltirsen daha çok komut Claude'a düşer (güvenli ama yavaş/pahalı).
+# Düşürürsen yanlış araç çağrılma riski artar — dikkatli ol.
+similarity_threshold = 0.78
+margin = 0.03           # en iyi aday ikinciyi bu kadar geçmeli
+only_low_risk = true    # riskli araçlar hızlı yola ASLA girmez (onay atlanmasın)
+
+[notlar]
+# Notlar ~/Belgeler altında tutuluyor ki normal bir editörle de açılabilsin.
+dizin = "~/Belgeler/jarvis-notlar"
+hatirlatici_dosyasi = "~/.local/share/jarvis/hatirlaticilar.json"
+
+[web]
+# Claude'un sunucu taraflı web arama aracı — ayrı API anahtarı GEREKMEZ.
+arama_etkin = true
+arama_araci = "web_search_20260209"
+azami_arama = 5           # tur başına azami arama sayısı (maliyet tavanı)
+
+[security]
+# Dosya araçları YALNIZCA bu köklerin altında çalışır (canonical path kontrolü).
+allowed_file_roots = ["~/Belgeler", "~/İndirilenler", "~/Masaüstü", "~/Resimler"]
+confirm_timeout_s = 30     # onay diyaloğu bu sürede cevaplanmazsa REDDEDİLİR
+confirm_voice_readback = true   # onay metnini sesli de oku
+
+[log]
+level = "INFO"
+dir = "~/.local/state/jarvis"
+timings = true             # her aşamanın süresini logla (wake/STT/LLM/TTS)

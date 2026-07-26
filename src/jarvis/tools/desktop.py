@@ -1,0 +1,317 @@
+"""Masaüstü araçları — KDE Plasma / Wayland.
+
+Wayland'de X11 otomasyon API'leri yok. Kullanılan yollar:
+  ses        → wpctl        (PipeWire/WirePlumber)
+  medya      → playerctl    (MPRIS — Spotify, tarayıcı, VLC hepsi konuşur)
+  parlaklık  → brightnessctl
+  pencere    → kdotool (KWin DBus scripting); yoksa açıkça bildirilir
+  uygulama   → beyaz listeden doğrudan exec (kabuk yok)
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
+from ..config import load_config
+from ..security.policy import Risk
+from ._run import KomutYok, baslat_ayrik, calistir, var_mi
+from .registry import jarvis_tool
+
+log = logging.getLogger("jarvis.tools.desktop")
+
+_GUNLER = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+_AYLAR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+]
+
+
+# --------------------------------------------------------------------------- #
+# Saat / tarih
+# --------------------------------------------------------------------------- #
+
+
+@jarvis_tool(
+    risk=Risk.DUSUK,
+    ornekler=["saat kaç", "bugün ayın kaçı", "hangi gündeyiz", "tarih ne"],
+)
+async def saat_soyle(tarih_de: bool = False) -> str:
+    """Şu anki saati (ve istenirse tarihi) söyler.
+
+    Args:
+        tarih_de: True ise gün ve tarihi de ekler.
+    """
+    simdi = datetime.now()
+    saat = f"saat {simdi.hour:02d}:{simdi.minute:02d}"
+    if not tarih_de:
+        return saat
+    gun = _GUNLER[simdi.weekday()]
+    return f"{gun}, {simdi.day} {_AYLAR[simdi.month - 1]} {simdi.year}, {saat}"
+
+
+# --------------------------------------------------------------------------- #
+# Uygulama başlatma
+# --------------------------------------------------------------------------- #
+
+
+@jarvis_tool(
+    risk=Risk.DUSUK,
+    ornekler=["firefox aç", "terminal aç", "spotify başlat", "dosya yöneticisini aç"],
+)
+async def uygulama_ac(uygulama: str) -> str:
+    """Beyaz listedeki bir uygulamayı açar.
+
+    Args:
+        uygulama: Uygulamanın Türkçe adı veya çalıştırılabilir adı
+            (ör. "firefox", "terminal", "müzik").
+    """
+    cfg = load_config()
+    anahtar = uygulama.strip().lower()
+    komut = cfg.allowlist.apps.get(anahtar)
+
+    if komut is None:
+        # Kısmi eşleşme dene ("hesap makinesi" ↔ "hesap")
+        adaylar = [k for k in cfg.allowlist.apps if anahtar in k or k in anahtar]
+        if len(adaylar) == 1:
+            komut = cfg.allowlist.apps[adaylar[0]]
+        else:
+            mevcut = ", ".join(sorted(cfg.allowlist.apps))
+            return (
+                f"'{uygulama}' izinli uygulama listesinde yok. "
+                f"İzinliler: {mevcut}. "
+                f"Eklemek için config/allowlist.toml düzenlenmeli."
+            )
+
+    try:
+        pid = await baslat_ayrik([komut])
+    except KomutYok:
+        return f"'{komut}' bu bilgisayarda kurulu değil."
+    except Exception as exc:  # noqa: BLE001
+        return f"{uygulama} açılamadı: {exc}"
+
+    log.info("Uygulama açıldı: %s (pid %s)", komut, pid)
+    return f"{uygulama} açıldı."
+
+
+# --------------------------------------------------------------------------- #
+# Ses
+# --------------------------------------------------------------------------- #
+
+_VARSAYILAN_SINK = "@DEFAULT_AUDIO_SINK@"
+
+
+@jarvis_tool(
+    risk=Risk.DUSUK,
+    ornekler=["sesi aç", "sesi kıs", "sesi kapat", "sesi yüzde ellili yap", "sesi arttır"],
+)
+async def ses_ayarla(islem: str, miktar: int = 10) -> str:
+    """Sistem ses seviyesini ayarlar.
+
+    Args:
+        islem: "arttır", "azalt", "ayarla", "sustur", "sesi_ac" veya "durum".
+        miktar: Yüzde değeri. "ayarla" için hedef seviye, diğerlerinde adım.
+    """
+    if not var_mi("wpctl"):
+        return "Ses kontrolü yapılamıyor: wpctl (wireplumber) kurulu değil."
+
+    miktar = max(0, min(100, miktar))
+    islem = islem.strip().lower()
+
+    eylemler = {
+        "arttır": [_VARSAYILAN_SINK, f"{miktar}%+"],
+        "artır": [_VARSAYILAN_SINK, f"{miktar}%+"],
+        "azalt": [_VARSAYILAN_SINK, f"{miktar}%-"],
+        "kıs": [_VARSAYILAN_SINK, f"{miktar}%-"],
+        "ayarla": [_VARSAYILAN_SINK, f"{miktar}%"],
+    }
+
+    if islem in eylemler:
+        kod, _, err = await calistir(["wpctl", "set-volume", *eylemler[islem]])
+        if kod != 0:
+            return f"Ses ayarlanamadı: {err}"
+        return await _ses_durumu()
+
+    if islem in ("sustur", "kapat"):
+        await calistir(["wpctl", "set-mute", _VARSAYILAN_SINK, "1"])
+        return "Ses kapatıldı."
+
+    if islem in ("sesi_ac", "aç", "ac"):
+        await calistir(["wpctl", "set-mute", _VARSAYILAN_SINK, "0"])
+        return await _ses_durumu()
+
+    if islem == "durum":
+        return await _ses_durumu()
+
+    return f"Bilinmeyen ses işlemi: {islem}"
+
+
+async def _ses_durumu() -> str:
+    kod, out, _ = await calistir(["wpctl", "get-volume", _VARSAYILAN_SINK])
+    if kod != 0:
+        return "Ses seviyesi okunamadı."
+    # "Volume: 0.65" veya "Volume: 0.65 [MUTED]"
+    parcalar = out.split()
+    try:
+        yuzde = round(float(parcalar[1]) * 100)
+    except (IndexError, ValueError):
+        return out
+    if "[MUTED]" in out:
+        return f"Ses kapalı (seviye yüzde {yuzde})."
+    return f"Ses seviyesi yüzde {yuzde}."
+
+
+# --------------------------------------------------------------------------- #
+# Medya (MPRIS)
+# --------------------------------------------------------------------------- #
+
+
+@jarvis_tool(
+    risk=Risk.DUSUK,
+    ornekler=["müziği durdur", "devam ettir", "sonraki şarkı", "ne çalıyor"],
+)
+async def medya_kontrol(islem: str) -> str:
+    """Çalan medyayı kontrol eder (Spotify, tarayıcı, VLC — MPRIS uyumlu her şey).
+
+    Args:
+        islem: "oynat", "duraklat", "değiştir", "sonraki", "önceki" veya "ne_caliyor".
+    """
+    if not var_mi("playerctl"):
+        return "Medya kontrolü yapılamıyor: playerctl kurulu değil (pacman -S playerctl)."
+
+    islem = islem.strip().lower()
+    eslem = {
+        "oynat": "play",
+        "devam": "play",
+        "duraklat": "pause",
+        "durdur": "pause",
+        "değiştir": "play-pause",
+        "degistir": "play-pause",
+        "sonraki": "next",
+        "önceki": "previous",
+        "onceki": "previous",
+    }
+
+    if islem in ("ne_caliyor", "ne_çalıyor", "durum"):
+        kod, out, _ = await calistir(
+            ["playerctl", "metadata", "--format", "{{artist}} — {{title}}"]
+        )
+        if kod != 0 or not out:
+            return "Şu anda çalan bir şey yok."
+        return f"Çalan: {out}"
+
+    komut = eslem.get(islem)
+    if komut is None:
+        return f"Bilinmeyen medya işlemi: {islem}"
+
+    kod, _, err = await calistir(["playerctl", komut])
+    if kod != 0:
+        return "Çalan bir medya oynatıcı bulunamadı."
+
+    return {
+        "play": "Devam ediyor.",
+        "pause": "Duraklatıldı.",
+        "play-pause": "Değiştirildi.",
+        "next": "Sonraki parçaya geçildi.",
+        "previous": "Önceki parçaya dönüldü.",
+    }[komut]
+
+
+# --------------------------------------------------------------------------- #
+# Parlaklık
+# --------------------------------------------------------------------------- #
+
+
+@jarvis_tool(
+    risk=Risk.DUSUK,
+    ornekler=["ekranı karart", "parlaklığı arttır", "ekran parlaklığı yüzde otuz"],
+)
+async def parlaklik_ayarla(islem: str, miktar: int = 10) -> str:
+    """Ekran parlaklığını ayarlar.
+
+    Args:
+        islem: "arttır", "azalt", "ayarla" veya "durum".
+        miktar: Yüzde değeri.
+    """
+    if not var_mi("brightnessctl"):
+        return "Parlaklık ayarlanamıyor: brightnessctl kurulu değil."
+
+    miktar = max(0, min(100, miktar))
+    islem = islem.strip().lower()
+
+    if islem in ("arttır", "artır"):
+        arg = f"{miktar}%+"
+    elif islem in ("azalt", "kıs", "karart"):
+        arg = f"{miktar}%-"
+    elif islem == "ayarla":
+        arg = f"{miktar}%"
+    elif islem == "durum":
+        kod, out, _ = await calistir(["brightnessctl", "-m", "get"])
+        return f"Parlaklık: {out}" if kod == 0 else "Parlaklık okunamadı."
+    else:
+        return f"Bilinmeyen parlaklık işlemi: {islem}"
+
+    kod, _, err = await calistir(["brightnessctl", "set", arg])
+    if kod != 0:
+        return f"Parlaklık ayarlanamadı: {err}"
+    return f"Parlaklık {islem}ldı."
+
+
+# --------------------------------------------------------------------------- #
+# Pencere (Wayland — KWin)
+# --------------------------------------------------------------------------- #
+
+
+@jarvis_tool(risk=Risk.DUSUK, ornekler=["hangi pencereler açık", "açık pencereleri say"])
+async def pencere_listele() -> str:
+    """Açık pencereleri listeler."""
+    if not var_mi("kdotool"):
+        return (
+            "Pencere listesi alınamıyor: kdotool kurulu değil. "
+            "Kurulum: cargo install kdotool"
+        )
+    kod, out, err = await calistir(["kdotool", "search", "--name", ".*"])
+    if kod != 0:
+        return f"Pencereler listelenemedi: {err}"
+
+    idler = [s for s in out.splitlines() if s.strip()]
+    if not idler:
+        return "Açık pencere yok."
+
+    isimler = []
+    for wid in idler[:15]:
+        k, ad, _ = await calistir(["kdotool", "getwindowname", wid])
+        if k == 0 and ad:
+            isimler.append(ad)
+    return f"{len(idler)} pencere açık: " + ", ".join(isimler)
+
+
+@jarvis_tool(
+    risk=Risk.ORTA,  # kaydedilmemiş iş kaybettirebilir → onay ister
+    ornekler=["bu pencereyi kapat", "aktif pencereyi kapat"],
+)
+async def pencere_kapat(baslik: str = "") -> str:
+    """Bir pencereyi kapatır.
+
+    Args:
+        baslik: Kapatılacak pencerenin başlığından bir parça.
+            Boş bırakılırsa etkin (aktif) pencere kapatılır.
+    """
+    if not var_mi("kdotool"):
+        return "Pencere kapatılamıyor: kdotool kurulu değil (cargo install kdotool)."
+
+    if baslik:
+        kod, out, _ = await calistir(["kdotool", "search", "--name", baslik])
+        idler = [s for s in out.splitlines() if s.strip()]
+        if kod != 0 or not idler:
+            return f"'{baslik}' başlıklı pencere bulunamadı."
+        hedef = idler[0]
+    else:
+        kod, hedef, _ = await calistir(["kdotool", "getactivewindow"])
+        if kod != 0 or not hedef:
+            return "Etkin pencere belirlenemedi."
+
+    kod, _, err = await calistir(["kdotool", "windowclose", hedef])
+    if kod != 0:
+        return f"Pencere kapatılamadı: {err}"
+    return "Pencere kapatıldı."

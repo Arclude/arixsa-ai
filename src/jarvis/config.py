@@ -1,0 +1,272 @@
+"""Yapılandırma yükleme ve doğrulama.
+
+İki kaynak:
+  - config/jarvis.toml + config/allowlist.toml  → davranış ayarları (repoda)
+  - ~/.config/jarvis/secrets.env               → API anahtarları (repoda DEĞİL)
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_DIR = REPO_ROOT / "config"
+SECRETS_PATH = Path.home() / ".config" / "jarvis" / "secrets.env"
+
+
+def _expand(p: str) -> Path:
+    return Path(os.path.expandvars(p)).expanduser()
+
+
+# --------------------------------------------------------------------------- #
+# Bölümler
+# --------------------------------------------------------------------------- #
+
+
+class AudioCfg(BaseModel):
+    input_device: str = ""
+    output_device: str = ""
+    sample_rate: int = 16000
+    frame_ms: int = 80
+
+    @property
+    def frame_samples(self) -> int:
+        return self.sample_rate * self.frame_ms // 1000
+
+    @model_validator(mode="after")
+    def _cerceve_boyutu(self) -> AudioCfg:
+        # Silero VAD ve openWakeWord melspectrogram'ı TAM 1280 örnek ister.
+        # 512/1536 denendi → ONNX "Pad reflect" hatası. Ampirik olarak sabit.
+        # Yanlış boyutta VAD sessizce enerji eşiğine düşer ve çok kötüleşir.
+        if self.frame_samples != 1280:
+            raise ValueError(
+                f"[audio] sample_rate={self.sample_rate} + frame_ms={self.frame_ms} "
+                f"→ {self.frame_samples} örnek. Silero VAD ve openWakeWord tam 1280 "
+                "örnek ister (16000Hz + 80ms). Bu değerleri değiştirme."
+            )
+        return self
+
+
+class WakeCfg(BaseModel):
+    model: str = "hey_jarvis"
+    threshold: float = Field(0.5, ge=0.0, le=1.0)
+    cooldown_s: float = 2.0
+    inference_framework: str = "onnx"
+    beep_on_wake: bool = True
+
+    @field_validator("inference_framework")
+    @classmethod
+    def _fw(cls, v: str) -> str:
+        if v not in {"tflite", "onnx"}:
+            raise ValueError("inference_framework 'tflite' veya 'onnx' olmalı")
+        return v
+
+
+class VadCfg(BaseModel):
+    threshold: float = Field(0.5, ge=0.0, le=1.0)
+    silence_ms: int = 700
+    prespeech_ms: int = 300
+    max_utterance_s: int = 20
+
+
+class SttCfg(BaseModel):
+    provider: str = "deepgram"
+    model: str = "nova-3"
+    language: str = "tr"
+    keyterms: list[str] = Field(default_factory=list)
+
+
+class TtsCfg(BaseModel):
+    provider: str = "elevenlabs"
+    model: str = "eleven_flash_v2_5"
+    voice_id: str = ""
+    output_format: str = "pcm_16000"
+    speak_first_sentence_early: bool = True
+    cache_enabled: bool = True
+
+    @property
+    def sample_rate(self) -> int:
+        """pcm_16000 -> 16000. ElevenLabs PCM formatı adında hızı taşır."""
+        if self.output_format.startswith("pcm_"):
+            return int(self.output_format.removeprefix("pcm_"))
+        return 44100
+
+
+class BrainCfg(BaseModel):
+    model: str = "claude-opus-5"
+    effort: str = "low"
+    max_tokens: int = 2048
+    max_tool_iterations: int = 8
+    prompt_cache: bool = True
+
+    @field_validator("effort")
+    @classmethod
+    def _effort(cls, v: str) -> str:
+        allowed = {"low", "medium", "high", "xhigh", "max"}
+        if v not in allowed:
+            raise ValueError(f"effort {sorted(allowed)} içinden biri olmalı")
+        return v
+
+
+class RouterCfg(BaseModel):
+    enabled: bool = True
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    # Ampirik: 0.70–0.80 bandında 13/13 doğru, 0 zararlı eşleşme.
+    # 0.78 bandın üst yarısı — kaçırmak yanlış eşleşmekten ucuz.
+    similarity_threshold: float = Field(0.78, ge=0.0, le=1.0)
+    # En iyi niyet ikinciyi bu kadar geçmeli; yakın iki aday varsa Claude karar versin.
+    margin: float = Field(0.03, ge=0.0, le=1.0)
+    # Hızlı yol YALNIZCA düşük riskli araçlara izin verir. Riskli bir komut
+    # yanlış eşleşirse onay diyaloğu görünmeden işlem yapılabilirdi.
+    only_low_risk: bool = True
+
+
+class NotlarCfg(BaseModel):
+    dizin: str = "~/Belgeler/jarvis-notlar"
+    hatirlatici_dosyasi: str = "~/.local/share/jarvis/hatirlaticilar.json"
+
+    @property
+    def dizin_yolu(self) -> Path:
+        return _expand(self.dizin)
+
+    @property
+    def hatirlatici_yolu(self) -> Path:
+        return _expand(self.hatirlatici_dosyasi)
+
+
+class WebCfg(BaseModel):
+    # Claude'un sunucu taraflı web arama aracı. Ayrı API anahtarı gerekmez.
+    arama_etkin: bool = True
+    arama_araci: str = "web_search_20260209"
+    azami_arama: int = 5
+
+
+class SecurityCfg(BaseModel):
+    allowed_file_roots: list[str] = Field(default_factory=list)
+    confirm_timeout_s: int = 30
+    confirm_voice_readback: bool = True
+
+    @property
+    def resolved_roots(self) -> list[Path]:
+        """Genişletilmiş, symlink'i çözülmüş, var olan kökler."""
+        roots: list[Path] = []
+        for raw in self.allowed_file_roots:
+            p = _expand(raw)
+            if p.is_dir():
+                roots.append(p.resolve())
+        return roots
+
+
+class LogCfg(BaseModel):
+    level: str = "INFO"
+    dir: str = "~/.local/state/jarvis"
+    timings: bool = True
+
+    @property
+    def path(self) -> Path:
+        return _expand(self.dir)
+
+
+class ShellAllow(BaseModel):
+    allowed_commands: list[str] = Field(default_factory=list)
+    forbidden_args: list[str] = Field(default_factory=list)
+    hard_deny_commands: list[str] = Field(default_factory=list)
+
+
+class Allowlist(BaseModel):
+    apps: dict[str, str] = Field(default_factory=dict)
+    shell: ShellAllow = Field(default_factory=ShellAllow)
+
+
+class Secrets(BaseModel):
+    anthropic_api_key: str = ""
+    deepgram_api_key: str = ""
+    elevenlabs_api_key: str = ""
+
+    def missing(self, *needed: str) -> list[str]:
+        """İstenen anahtarlardan boş olanların ENV adlarını döner."""
+        env_names = {
+            "anthropic": "ANTHROPIC_API_KEY",
+            "deepgram": "DEEPGRAM_API_KEY",
+            "elevenlabs": "ELEVENLABS_API_KEY",
+        }
+        return [
+            env_names[n]
+            for n in needed
+            if not getattr(self, f"{n}_api_key", "")
+        ]
+
+
+class Config(BaseModel):
+    audio: AudioCfg = Field(default_factory=AudioCfg)
+    wake: WakeCfg = Field(default_factory=WakeCfg)
+    vad: VadCfg = Field(default_factory=VadCfg)
+    stt: SttCfg = Field(default_factory=SttCfg)
+    tts: TtsCfg = Field(default_factory=TtsCfg)
+    brain: BrainCfg = Field(default_factory=BrainCfg)
+    router: RouterCfg = Field(default_factory=RouterCfg)
+    notlar: NotlarCfg = Field(default_factory=NotlarCfg)
+    web: WebCfg = Field(default_factory=WebCfg)
+    security: SecurityCfg = Field(default_factory=SecurityCfg)
+    log: LogCfg = Field(default_factory=LogCfg)
+    allowlist: Allowlist = Field(default_factory=Allowlist)
+    secrets: Secrets = Field(default_factory=Secrets)
+
+
+# --------------------------------------------------------------------------- #
+# Yükleme
+# --------------------------------------------------------------------------- #
+
+
+def _load_toml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    with path.open("rb") as fh:
+        return tomllib.load(fh)
+
+
+def _load_secrets() -> Secrets:
+    """Önce secrets.env, sonra süreç ortamı (ortam kazanır — CI/test için)."""
+    if SECRETS_PATH.is_file():
+        mode = SECRETS_PATH.stat().st_mode & 0o777
+        if mode & 0o077:
+            raise PermissionError(
+                f"{SECRETS_PATH} başkaları tarafından okunabilir (mod {mode:o}). "
+                f"Düzelt: chmod 600 {SECRETS_PATH}"
+            )
+        load_dotenv(SECRETS_PATH, override=False)
+
+    return Secrets(
+        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
+        deepgram_api_key=os.getenv("DEEPGRAM_API_KEY", ""),
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+    )
+
+
+def _load_allowlist() -> Allowlist:
+    raw = _load_toml(CONFIG_DIR / "allowlist.toml")
+    shell_raw = raw.get("shell", {})
+    return Allowlist(
+        apps=raw.get("apps", {}),
+        shell=ShellAllow(
+            allowed_commands=shell_raw.get("allowed_commands", []),
+            forbidden_args=shell_raw.get("forbidden_args", []),
+            hard_deny_commands=shell_raw.get("hard_deny", {}).get("commands", []),
+        ),
+    )
+
+
+@lru_cache(maxsize=1)
+def load_config() -> Config:
+    raw = _load_toml(CONFIG_DIR / "jarvis.toml")
+    return Config(
+        **raw,
+        allowlist=_load_allowlist(),
+        secrets=_load_secrets(),
+    )

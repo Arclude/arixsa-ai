@@ -1,0 +1,154 @@
+"""Mikrofon yakalama — PipeWire'dan 16kHz mono int16 çerçeveler.
+
+PortAudio geri çağrısı kendi iş parçacığında çalışır; çerçeveler oradan
+`call_soon_threadsafe` ile asyncio kuyruğuna aktarılır. Kuyruk dolarsa EN ESKİ
+çerçeve düşürülür — gerçek zamanlı ses akışında birikmiş eski ses işe yaramaz,
+gecikme yaratır.
+
+Ayrıca bir "ön-kayıt" (preroll) halka tamponu tutulur: uyandırma kelimesi
+algılandığında ondan hemen önceki ses de elde olur, böylece komutun ilk hecesi
+kaybolmaz.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import deque
+from collections.abc import AsyncIterator
+from types import TracebackType
+
+import numpy as np
+import sounddevice as sd
+
+from ..config import AudioCfg
+
+log = logging.getLogger("jarvis.audio.capture")
+
+# Kuyruk tavanı ~2 saniye. Aşılırsa besleme tüketimden hızlı demektir.
+_MAX_KUYRUK = 25
+
+
+class AudioCapture:
+    """Asenkron mikrofon akışı.
+
+        async with AudioCapture(cfg) as mic:
+            async for frame in mic.frames():
+                ...
+    """
+
+    def __init__(self, cfg: AudioCfg, preroll_ms: int = 500) -> None:
+        self._cfg = cfg
+        self._frame_samples = cfg.frame_samples
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=_MAX_KUYRUK)
+        self._stream: sd.InputStream | None = None
+        self._dusen = 0
+
+        preroll_frames = max(1, preroll_ms // cfg.frame_ms)
+        self._preroll: deque[np.ndarray] = deque(maxlen=preroll_frames)
+
+        # Duraklatma: TTS çalarken mikrofonu tüketmeyi bırakmak için
+        self._paused = False
+
+    # ----------------------------------------------------------------- #
+
+    def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001, ARG002
+        if status:
+            log.debug("PortAudio durumu: %s", status)
+        if self._loop is None or self._paused:
+            return
+        # indata (frames, 1) int16 — sahiplik PortAudio'da, kopyala.
+        frame = indata[:, 0].copy()
+        self._loop.call_soon_threadsafe(self._push, frame)
+
+    def _push(self, frame: np.ndarray) -> None:
+        self._preroll.append(frame)
+        if self._queue.full():
+            try:
+                self._queue.get_nowait()  # en eskiyi at
+                self._dusen += 1
+                if self._dusen % 25 == 1:
+                    log.warning(
+                        "Ses kuyruğu doldu, çerçeve düşürülüyor (toplam %d) — "
+                        "işleme mikrofonun gerisinde kalıyor",
+                        self._dusen,
+                    )
+            except asyncio.QueueEmpty:
+                pass
+        self._queue.put_nowait(frame)
+
+    # ----------------------------------------------------------------- #
+
+    async def __aenter__(self) -> AudioCapture:
+        self._loop = asyncio.get_running_loop()
+        try:
+            self._stream = sd.InputStream(
+                device=self._cfg.input_device or None,
+                samplerate=self._cfg.sample_rate,
+                channels=1,
+                dtype="int16",
+                blocksize=self._frame_samples,
+                callback=self._callback,
+            )
+            self._stream.start()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Mikrofon açılamadı ({self._cfg.input_device or 'varsayılan'}): {exc}. "
+                "`wpctl status` ile cihazı kontrol et veya "
+                "config/jarvis.toml → [audio] input_device ayarla."
+            ) from exc
+
+        log.info(
+            "Mikrofon açık: %dHz mono, %dms çerçeve",
+            self._cfg.sample_rate,
+            self._cfg.frame_ms,
+        )
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+        log.info("Mikrofon kapandı (düşen çerçeve: %d)", self._dusen)
+
+    # ----------------------------------------------------------------- #
+
+    async def frames(self) -> AsyncIterator[np.ndarray]:
+        """Sonsuz çerçeve akışı."""
+        while True:
+            yield await self._queue.get()
+
+    def preroll(self) -> np.ndarray:
+        """Halka tamponundaki son sesi tek dizi olarak döner."""
+        if not self._preroll:
+            return np.zeros(0, dtype=np.int16)
+        return np.concatenate(list(self._preroll))
+
+    def drain(self) -> None:
+        """Kuyruğu boşalt — uzun bir işlemden sonra bayat sesi atmak için."""
+        atilan = 0
+        while not self._queue.empty():
+            try:
+                self._queue.get_nowait()
+                atilan += 1
+            except asyncio.QueueEmpty:
+                break
+        if atilan:
+            log.debug("%d bayat çerçeve atıldı", atilan)
+
+    def pause(self) -> None:
+        """Yakalamayı duraklat (TTS çalarken yankıyı engellemek için)."""
+        self._paused = True
+        self.drain()
+
+    def resume(self) -> None:
+        self._paused = False
+        self._preroll.clear()
+        self.drain()

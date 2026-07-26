@@ -1,0 +1,335 @@
+# Hızlı yol niyet kataloğu.
+#
+# Buradaki komutlar LLM'e HİÇ GİTMEZ: doğrudan araç çağrılır (~50ms, $0).
+# Eşleşme olmazsa komut sessizce Claude'a düşer — kaçırma ucuzdur.
+#
+# ══ KATALOG YAZMA KURALLARI (ampirik — uymazsan yanlış iş yapılır) ══
+#
+# KURAL 1 — Şikâyet ifadelerini de ekle.
+# Seyrek katalogla test edildiğinde gömme modeli "ses çok yüksek" ifadesini
+# "sesi arttır"a eşledi: kullanıcı kısmak isterken ses AÇILIYORDU. Şikâyet
+# ifadesi ses_kis'e eklenince hata tamamen kayboldu.
+#   ses_kis  ← "ses çok yüksek", "ses fazla"     (şikâyet = kısma isteği)
+#   ses_ac   ← "ses çok kısık", "duyamıyorum"    (şikâyet = açma isteği)
+#
+# KURAL 2 — Zıt niyetlerin CÜMLE YAPILARI simetrik olmalı.
+# Gömme modeli yön fiilinden çok cümle kalıbını tartıyor. Ölçülen örnek:
+#   "sesi biraz kısar mısın" → ses_ac 0.845 ("sesi arttırır mısın" üzerinden)
+#                            → ses_kis 0.837 ("biraz kısar mısın" üzerinden)
+# Yani nezaket kalıbı ("sesi …-ır mısın") yön fiilinden baskın çıktı. Marj
+# kontrolü (0.009 < 0.03) bunu reddedip Claude'a düşürdü — ama doğrusu, bir
+# niyete eklediğin her yapıyı zıddına da eklemek:
+#   ses_kis ← "sesi kısar mısın"    ↔  ses_ac ← "sesi açar mısın"
+#
+# KURAL 3 — Bir ifadeyi eklemeden önce içindeki kelimelerin BAŞKA niyetlere
+# ait olup olmadığına bak. "ayarlar penceresini aç" ifadesi, içindeki
+# "pencere" yüzünden "aktif pencereyi kapat" komutunu kendine çekiyordu.
+#
+# ══ ALANLAR ══
+#   name      benzersiz niyet adı
+#   tool      çağrılacak araç (YALNIZCA düşük riskli araçlar; router zorlar)
+#   args      sabit argümanlar
+#   phrases   gömme benzerliği için örnek ifadeler (parametresiz komutlar)
+#   patterns  regex, isimli grup = slot (parametreli komutlar; regex önce çalışır)
+#   slots     slot adı → tip ("sayi" Türkçe sayı sözcüklerini de çözer)
+
+# --------------------------------------------------------------------------- #
+# Ses
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "ses_kis"
+tool = "ses_ayarla"
+args = { islem = "azalt", miktar = 10 }
+phrases = [
+    "sesi kıs", "sesi azalt", "sesi düşür", "sesi biraz kıs",
+    # Nezaket biçimleri — ses_ac'takilerle SİMETRİK olmak zorunda (bkz. üstteki kural 2)
+    "sesi kısar mısın", "sesi biraz kısar mısın", "sesi azaltır mısın",
+    "ses çok yüksek", "ses fazla", "ses çok açık",
+    "sesi indir", "gürültü çok",
+]
+
+[[intent]]
+name = "ses_ac"
+tool = "ses_ayarla"
+args = { islem = "arttır", miktar = 10 }
+phrases = [
+    "sesi aç", "sesi arttır", "sesi yükselt", "sesi biraz aç",
+    # Nezaket biçimleri — ses_kis'tekilerle SİMETRİK
+    "sesi açar mısın", "sesi biraz açar mısın", "sesi arttırır mısın",
+    "sesi yükseltir misin",
+    "ses çok kısık", "ses duyulmuyor", "duyamıyorum",
+    "sesi çıkar", "ses az",
+]
+
+[[intent]]
+name = "ses_sustur"
+tool = "ses_ayarla"
+args = { islem = "sustur" }
+phrases = ["sesi kapat", "sustur", "sessize al", "sesi tamamen kapat", "sus"]
+
+[[intent]]
+name = "ses_ac_mute"
+tool = "ses_ayarla"
+args = { islem = "sesi_ac" }
+phrases = ["sesi geri aç", "sessizden çık", "sesi tekrar aç"]
+
+[[intent]]
+name = "ses_durum"
+tool = "ses_ayarla"
+args = { islem = "durum" }
+phrases = ["ses kaçta", "ses seviyesi ne", "ses ne kadar"]
+
+[[intent]]
+name = "ses_yuzde"
+tool = "ses_ayarla"
+args = { islem = "ayarla" }
+slots = { miktar = "sayi" }
+patterns = [
+    "ses(?:i|in)?\\s+(?:yüzde\\s+)?(?P<miktar>[0-9a-zçğıöşü ]+?)\\s*(?:yap|ayarla|olsun|et)",
+    "ses(?:i|in)?\\s+yüzde\\s+(?P<miktar>[0-9a-zçğıöşü ]+)$",
+]
+phrases = ["sesi yüzde otuz yap", "sesi yüzde elli ayarla"]
+
+# --------------------------------------------------------------------------- #
+# Medya
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "medya_durdur"
+tool = "medya_kontrol"
+args = { islem = "duraklat" }
+phrases = [
+    "müziği durdur", "şarkıyı duraklat", "müziği kapat", "çalmayı durdur",
+    "durdur şunu", "müzik dursun", "duraklat",
+]
+
+[[intent]]
+name = "medya_oynat"
+tool = "medya_kontrol"
+args = { islem = "oynat" }
+phrases = [
+    "müziği başlat", "devam ettir", "çalmaya devam", "müzik çal",
+    "kaldığı yerden devam", "oynat",
+]
+
+[[intent]]
+name = "medya_sonraki"
+tool = "medya_kontrol"
+args = { islem = "sonraki" }
+phrases = [
+    "sonraki şarkı", "şarkıyı geç", "diğer parçaya geç", "bir sonrakine geç",
+    "bunu geç", "sıradaki şarkı",
+]
+
+[[intent]]
+name = "medya_onceki"
+tool = "medya_kontrol"
+args = { islem = "önceki" }
+phrases = ["önceki şarkı", "bir öncekine dön", "geri al şarkıyı", "baştan çal"]
+
+[[intent]]
+name = "medya_ne_caliyor"
+tool = "medya_kontrol"
+args = { islem = "ne_caliyor" }
+phrases = ["ne çalıyor", "hangi şarkı bu", "bu şarkı ne", "şu an ne dinliyorum"]
+
+# --------------------------------------------------------------------------- #
+# Parlaklık
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "parlaklik_azalt"
+tool = "parlaklik_ayarla"
+args = { islem = "azalt", miktar = 10 }
+phrases = [
+    "ekranı karart", "parlaklığı azalt", "parlaklığı düşür",
+    "ekran çok parlak", "gözüm yandı", "ekranı kıs",
+]
+
+[[intent]]
+name = "parlaklik_arttir"
+tool = "parlaklik_ayarla"
+args = { islem = "arttır", miktar = 10 }
+phrases = [
+    "ekranı aydınlat", "parlaklığı arttır", "parlaklığı yükselt",
+    "ekran çok karanlık", "göremiyorum ekranı",
+]
+
+[[intent]]
+name = "parlaklik_yuzde"
+tool = "parlaklik_ayarla"
+args = { islem = "ayarla" }
+slots = { miktar = "sayi" }
+patterns = [
+    "parlaklı(?:k|ğ)(?:ı|ın)?\\s+(?:yüzde\\s+)?(?P<miktar>[0-9a-zçğıöşü ]+?)\\s*(?:yap|ayarla|olsun|et)",
+    "ekran(?:ı|ın)?\\s+parlaklı(?:k|ğ)(?:ı|ın)?\\s+yüzde\\s+(?P<miktar>[0-9a-zçğıöşü ]+)$",
+]
+phrases = ["parlaklığı yüzde kırk yap"]
+
+# --------------------------------------------------------------------------- #
+# Saat / tarih
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "saat"
+tool = "saat_soyle"
+args = { tarih_de = false }
+phrases = ["saat kaç", "saati söyle", "kaç oldu", "saat kaç oldu", "saat"]
+
+[[intent]]
+name = "tarih"
+tool = "saat_soyle"
+args = { tarih_de = true }
+phrases = [
+    "bugün ayın kaçı", "hangi gündeyiz", "bugün günlerden ne",
+    "tarih ne", "bugünün tarihi",
+]
+
+# --------------------------------------------------------------------------- #
+# Uygulamalar
+#
+# Uygulama başına ayrı niyet — "X aç" biçiminde genel bir regex, yanlış
+# uygulamayı başlatma riski taşıdığı için kasıtlı olarak kullanılmıyor.
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "ac_firefox"
+tool = "uygulama_ac"
+args = { uygulama = "firefox" }
+phrases = ["firefox aç", "tarayıcı aç", "internet aç", "tarayıcıyı başlat", "firefox'u aç"]
+
+[[intent]]
+name = "ac_terminal"
+tool = "uygulama_ac"
+args = { uygulama = "terminal" }
+phrases = ["terminal aç", "konsol aç", "konsole aç", "komut satırı aç", "terminali başlat"]
+
+[[intent]]
+name = "ac_dosya"
+tool = "uygulama_ac"
+args = { uygulama = "dosya" }
+phrases = [
+    "dosya yöneticisi aç", "dolphin aç", "dosyaları aç", "klasörleri aç",
+    "dosyaları göster", "dosya yöneticisini başlat",
+]
+
+[[intent]]
+name = "ac_muzik"
+tool = "uygulama_ac"
+args = { uygulama = "müzik" }
+phrases = ["spotify aç", "müzik uygulamasını aç", "spotify'ı başlat"]
+
+[[intent]]
+name = "ac_kod"
+tool = "uygulama_ac"
+args = { uygulama = "kod" }
+phrases = ["vscode aç", "kod editörü aç", "visual studio code aç", "editörü aç"]
+
+[[intent]]
+name = "ac_hesap"
+tool = "uygulama_ac"
+args = { uygulama = "hesap" }
+phrases = ["hesap makinesi aç", "hesap makinesini başlat", "kcalc aç"]
+
+[[intent]]
+name = "ac_ayarlar"
+tool = "uygulama_ac"
+args = { uygulama = "ayarlar" }
+# DİKKAT: buraya "ayarlar penceresini aç" YAZMA. İçindeki "pencere" kelimesi
+# yüzünden "aktif pencereyi kapat" komutu bu niyete kayıyordu (ölçüldü: 0.782).
+phrases = ["ayarları aç", "sistem ayarları aç", "sistem ayarlarını göster"]
+
+[[intent]]
+name = "ac_metin"
+tool = "uygulama_ac"
+args = { uygulama = "kate" }
+phrases = ["metin editörü aç", "kate aç", "not defteri aç"]
+
+# --------------------------------------------------------------------------- #
+# Pencere
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "pencere_listele"
+tool = "pencere_listele"
+args = {}
+phrases = ["hangi pencereler açık", "açık pencereleri say", "neler açık", "pencereleri listele"]
+
+# --------------------------------------------------------------------------- #
+# Riskli niyetler — hızlı yola GİRMEZ, otomatik negatif çapa olur.
+#
+# Burada tanımlı olmaları bilinçli: router bunları risk seviyesine bakıp
+# ayıklıyor ve ifadelerini negatif çapa olarak tutuyor. Böylece
+# "aktif pencereyi kapat" yanlış bir niyete kaymak yerine Claude'a düşüyor
+# ve Claude aracı çağırınca onay diyaloğu normal şekilde çıkıyor.
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "pencere_kapat"
+tool = "pencere_kapat"      # risk=orta → router otomatik ayıklar
+args = {}
+phrases = [
+    "pencereyi kapat", "aktif pencereyi kapat", "bu pencereyi kapat",
+    "şunu kapat", "pencereyi kapatır mısın",
+]
+
+# --------------------------------------------------------------------------- #
+# Not ve hatırlatıcı — YALNIZCA parametresiz sorgular.
+#
+# "not al ...", "... hatırlat" gibi serbest metin/zaman çıkarımı gerektiren
+# komutlar bilerek burada YOK; onlar [negatives] altında ve Claude'a gidiyor.
+# Hızlı yol slot çıkaramadığı için yanlış içerik kaydedebilirdi.
+# --------------------------------------------------------------------------- #
+
+[[intent]]
+name = "hatirlaticilari_listele"
+tool = "hatirlaticilari_listele"
+args = {}
+phrases = [
+    "hatırlatıcılarım neler", "ne hatırlatacaksın", "bekleyen hatırlatıcılarım",
+    "hatırlatıcıları listele", "hangi hatırlatıcılarım var",
+]
+
+[[intent]]
+name = "notlari_oku_bugun"
+tool = "notlari_oku"
+args = { gun = "bugün" }
+phrases = [
+    "bugün ne not almışım", "bugünkü notlarım", "notlarımı oku",
+    "bugün neler not ettim", "notlarımda ne var",
+]
+
+[[intent]]
+name = "notlari_oku_dun"
+tool = "notlari_oku"
+args = { gun = "dün" }
+phrases = ["dünkü notlarım", "dün ne not almışım", "dünkü notlarımı oku"]
+
+# --------------------------------------------------------------------------- #
+# Negatif çapalar — hızlı yola ait OLMAYAN komutlar.
+#
+# Aracı henüz yazılmamış (Faz 3-4) veya doğası gereği LLM gerektiren komutlar.
+# Buraya yazılmazlarsa en yakın YANLIŞ niyete kayabilirler.
+# --------------------------------------------------------------------------- #
+
+[negatives]
+phrases = [
+    # Faz 3 — mail
+    "mailleri kontrol et", "gelen kutusuna bak", "önemli mail var mı",
+    "maili oku", "mail gönder", "cevap yaz",
+    # Faz 3 — takvim
+    "takvimime bak", "bugün toplantım var mı", "toplantı ekle",
+    "yarına randevu ekle", "gündemim ne",
+    # Faz 4 — web / günlük bilgi
+    "hava nasıl", "bugün hava durumu", "haberlere bak", "dolar kaç",
+    "euro ne kadar", "internetten araştır", "şunu ara",
+    # Faz 4 — not / hatırlatıcı
+    "not al", "bunu not et", "hatırlat", "bana hatırlatıcı kur",
+    # Dosya işlemleri — riskli, Claude + onay üzerinden gitmeli
+    "bu dosyayı sil", "dosyayı taşı", "klasörü sil", "dosyayı yeniden adlandır",
+    # Serbest üretim — hızlı yolda karşılığı yok
+    "bana bir şiir yaz", "şunu özetle", "bunu çevir", "bir fıkra anlat",
+    # Sistem komutları
+    "bilgisayarı kapat", "yeniden başlat", "oturumu kapat",
+]

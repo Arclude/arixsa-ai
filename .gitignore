@@ -1,0 +1,19 @@
+# sırlar — asla commit edilmez
+secrets.env
+*.token.json
+google_token.json
+credentials.json
+
+# python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# runtime
+*.log
+assets/models/
+assets/tts_cache/
+uv.lock.bak

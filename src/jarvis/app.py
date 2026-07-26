@@ -1,0 +1,606 @@
+"""JARVIS ana döngüsü — durum makinesi.
+
+    BEKLİYOR ──"Hey Jarvis"──▶ DİNLİYOR ──sessizlik──▶ DÜŞÜNÜYOR ──▶ KONUŞUYOR ──┐
+        ▲                                                                        │
+        └────────────────────────────────────────────────────────────────────────┘
+
+Gecikme bütçesi (kabul kriteri): uyandırma → ilk ses < 2000ms.
+Her aşama ayrı ölçülür; bütçe aşılırsa log'da "BÜTÇE AŞILDI" görünür.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+
+import numpy as np
+
+from .audio.capture import AudioCapture
+from .audio.player import StreamPlayer, beep
+from .audio.vad import Durum, SpeechEndpointer
+from .audio.wake import WakeWordDetector
+from .brain.agent import Brain, BrainError
+from .brain.router import Router
+from .config import Config
+from .logging_setup import TurnTimer, stage
+from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
+from .reminders import HatirlaticiDeposu, HatirlaticiServisi
+from .security.confirm import KDialogOnaylayici
+from .security.policy import Politika, politika_ayarla
+from .stt.deepgram import DeepgramStream
+
+# Bu importlar araçları kayıt defterine yazar — kaldırma.
+from .tools import desktop, files, notes, shell  # noqa: F401
+from .tools.registry import araclari_al, ozet
+from .tts.elevenlabs import ElevenLabsTTS, TtsError
+
+log = logging.getLogger("jarvis.app")
+
+# `Asama` eskiden burada tanımlıydı; olaylar.py'ye taşındı ki arayüz onu
+# app.py'yi (ve dolayısıyla sounddevice/onnxruntime'ı) import etmeden okuyabilsin.
+__all__ = ["Asama", "Jarvis"]
+
+# Cümle hazır olduğunda seslendiren geri çağrı.
+Konusucu = Callable[[str], Awaitable[None]]
+
+# Kabul kriteri: uyandırma → ilk ses < 2000ms. Arayüzdeki bütçe çizgisi de bu.
+_BUTCE_MS = 2000.0
+
+
+class Jarvis:
+    def __init__(self, cfg: Config, olaylar: OlayVeriyolu | None = None) -> None:
+        self._cfg = cfg
+        self._olaylar = olaylar or OlayVeriyolu()
+        self._asama = Asama.BEKLIYOR
+        self._tts: ElevenLabsTTS | None = None
+        self._brain: Brain | None = None
+        self._router: Router | None = None
+        self._hatirlatici: HatirlaticiServisi | None = None
+
+        # --- Arayüz denetimi ------------------------------------------- #
+        # Aynı anda tek tur: sesli tur ile arayüzden gelen metin komutu
+        # birbirine girmesin.
+        self._tur_kilidi = asyncio.Lock()
+        self._manuel_tetik = asyncio.Event()   # "Bas-konuş" düğmesi
+        self._dinleme_acik = True              # uyandırma kelimesi dinleniyor mu
+        self._dur = asyncio.Event()            # düzgün kapanma
+
+    # ----------------------------------------------------------------- #
+    # Durum / olay yayını
+    # ----------------------------------------------------------------- #
+
+    @property
+    def asama(self) -> Asama:
+        return self._asama
+
+    def _asamaya_gec(self, asama: Asama) -> None:
+        self._asama = asama
+        self._olaylar.yayinla(Olay.ASAMA, asama=asama)
+
+    # ----------------------------------------------------------------- #
+    # Kurulum
+    # ----------------------------------------------------------------- #
+
+    def _kur(self, *, sadece_metin: bool = False) -> None:
+        """Bileşenleri kur.
+
+        `sadece_metin` modunda TTS ve Claude **isteğe bağlıdır**: hızlı yol
+        komutları ikisini de gerektirmiyor, dolayısıyla API anahtarı olmadan
+        da yönlendirici test edilebilmeli. Sesli modda ikisi de zorunludur —
+        TTS yoksa JARVIS'in hiç çıktısı olmaz.
+        """
+        # Güvenlik politikası ARAÇLARDAN ÖNCE kurulmalı; kurulmazsa araçlar
+        # çalışmayı reddeder (kasıtlı).
+        onaylayici = KDialogOnaylayici(
+            timeout_s=self._cfg.security.confirm_timeout_s,
+            sesli_oku=self._cfg.security.confirm_voice_readback,
+            tts_geri_cagri=self._onay_duyur,
+        )
+        politika_ayarla(Politika(onaylayici))
+
+        try:
+            self._tts = ElevenLabsTTS(self._cfg.tts, self._cfg.secrets.elevenlabs_api_key)
+        except ValueError:
+            if not sadece_metin:
+                raise
+            log.warning("TTS yapılandırılmamış — metin modunda seslendirme kapalı")
+
+        try:
+            self._brain = Brain(self._cfg, araclari_al())
+        except ValueError:
+            if not sadece_metin:
+                raise
+            log.warning(
+                "ANTHROPIC_API_KEY yok — yalnızca hızlı yol komutları çalışacak"
+            )
+
+        # Router araç kayıt defterini okur → araçlar kaydedildikten SONRA kurulmalı.
+        self._router = Router(self._cfg)
+
+        self._hatirlatici = HatirlaticiServisi(
+            HatirlaticiDeposu(yol=self._cfg.notlar.hatirlatici_yolu),
+            seslendir=self._hatirlatici_duyur,
+        )
+        log.info("%s", ozet())
+
+    async def _hatirlatici_duyur(self, metin: str) -> None:
+        """Vadesi gelen hatırlatıcı: hem pencereye düşer hem seslendirilir."""
+        self._olaylar.yayinla(
+            Olay.CEVAP,
+            cevap=Cevap(metin=metin, kaynak=Kaynak.SISTEM, ayrinti="hatırlatıcı"),
+        )
+        await self._duyuru_seslendir(metin)
+
+    async def _onay_duyur(self, metin: str) -> None:
+        """Onay penceresi açıldığında arayüzü de haberdar et."""
+        self._olaylar.yayinla(Olay.BILGI, metin=metin)
+        await self._duyuru_seslendir(metin)
+
+    async def _kapat(self) -> None:
+        if self._tts is not None:
+            await self._tts.aclose()
+        if self._brain is not None:
+            await self._brain.aclose()
+
+    # ----------------------------------------------------------------- #
+    # Arayüz denetimi (GUI → çekirdek)
+    #
+    # Arayüzün çekirdeğe dokunabildiği TEK yüzey burasıdır. Durum makinesine
+    # ya da araç kayıt defterine doğrudan erişimi yok.
+    # ----------------------------------------------------------------- #
+
+    def manuel_tetikle(self) -> None:
+        """'Bas-konuş' — uyandırma kelimesi beklemeden turu başlat."""
+        self._manuel_tetik.set()
+
+    def dinlemeyi_ayarla(self, acik: bool) -> None:
+        """Uyandırma kelimesi dinlemesini aç/kapat. Kapalıyken bas-konuş çalışır."""
+        self._dinleme_acik = acik
+        log.info("Uyandırma kelimesi dinlemesi %s", "açık" if acik else "KAPALI")
+        self._olaylar.yayinla(Olay.DINLEME, acik=acik)
+
+    @property
+    def dinleme_acik(self) -> bool:
+        return self._dinleme_acik
+
+    def durdur(self) -> None:
+        """Ses döngüsünden düzgün çıkışı iste."""
+        self._dur.set()
+        self._manuel_tetik.set()  # frames() beklemesinden uyandır
+
+    async def metin_komutu(self, metin: str) -> None:
+        """Arayüzdeki metin kutusundan gelen komutu çalıştır.
+
+        Sesli turla aynı beyin yolunu kullanır; fark yalnızca girdinin
+        mikrofon yerine klavyeden gelmesi. Cevap TTS varsa seslendirilir.
+        """
+        metin = metin.strip()
+        if not metin:
+            return
+        async with self._tur_kilidi:
+            self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
+            self._asamaya_gec(Asama.DUSUNUYOR)
+            t0 = time.perf_counter()
+
+            player: StreamPlayer | None = None
+            konus: Konusucu | None = None
+            if self._tts is not None and self._cfg.tts.voice_id:
+                player = StreamPlayer(
+                    self._cfg.tts.sample_rate, self._cfg.audio.output_device
+                )
+                player.start()
+                konus = self._konusucu_yap(player)
+
+            basarili = False
+            try:
+                cevap = await self._dusun(metin, on_sentence=konus)
+                cevap.sure_ms = (time.perf_counter() - t0) * 1000
+                basarili = True
+                self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
+                log.info("JARVIS: %r", cevap.metin)
+            except (BrainError, TtsError) as exc:
+                log.error("%s", exc)
+                self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+            finally:
+                if player is not None:
+                    if basarili:
+                        player.done_feeding()
+                        await player.wait(timeout=60)
+                    else:
+                        player.cancel()
+                self._asamaya_gec(Asama.BEKLIYOR)
+
+    # ----------------------------------------------------------------- #
+    # Giriş noktası
+    # ----------------------------------------------------------------- #
+
+    async def run(self, text_command: str | None = None) -> int:
+        try:
+            self._kur(sadece_metin=text_command is not None)
+        except ValueError as exc:
+            log.error("%s", exc)
+            log.error("Eksikleri görmek için: uv run jarvis --check")
+            return 1
+
+        try:
+            if text_command:
+                return await self._metin_modu(text_command)
+            return await self._ses_dongusu()
+        finally:
+            await self._kapat()
+
+    # ----------------------------------------------------------------- #
+    # Arayüz giriş noktası
+    # ----------------------------------------------------------------- #
+
+    def eksik_gereksinimler(self) -> list[str]:
+        """Sesli modun çalışması için eksik olanlar. Boşsa ses döngüsü açılabilir."""
+        s = self._cfg.secrets
+        eksik = []
+        if not s.anthropic_api_key:
+            eksik.append("ANTHROPIC_API_KEY")
+        if not s.deepgram_api_key:
+            eksik.append("DEEPGRAM_API_KEY")
+        if not s.elevenlabs_api_key:
+            eksik.append("ELEVENLABS_API_KEY")
+        if not self._cfg.tts.voice_id:
+            eksik.append("[tts] voice_id")
+        return eksik
+
+    async def gui_calistir(self) -> None:
+        """Arayüzün arka plan görevi.
+
+        Anahtarlar tamsa ses döngüsünü açar. Eksikse **çökmez** — pencere
+        yalnızca metin girdisiyle çalışmaya devam eder, ki kullanıcı anahtar
+        girmeden de hızlı yolu kullanabilsin.
+        """
+        eksik = self.eksik_gereksinimler()
+        sesli = not eksik
+
+        try:
+            self._kur(sadece_metin=not sesli)
+        except ValueError as exc:
+            log.error("%s", exc)
+            self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+            return
+
+        try:
+            if sesli:
+                await self._ses_dongusu()
+            else:
+                log.warning("Sesli mod kapalı — eksik: %s", ", ".join(eksik))
+                self._olaylar.yayinla(Olay.HAZIR, sesli=False)
+                await self._arka_plan_metin_modu()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — arayüz çökmemeli, hatayı göstermeli
+            log.exception("Çekirdek döngü çöktü")
+            self._olaylar.yayinla(Olay.HATA, metin=f"Çekirdek durdu: {exc}")
+        finally:
+            await self._kapat()
+
+    async def _arka_plan_metin_modu(self) -> None:
+        """Mikrofon yok — yönlendiriciyi ısıt, hatırlatıcıları çalıştır, bekle."""
+        isitma = asyncio.create_task(self._arka_plan_isitma())
+        assert self._hatirlatici is not None
+        hatirlatici_gorevi = asyncio.create_task(self._hatirlatici.calistir())
+        try:
+            await self._dur.wait()
+        finally:
+            isitma.cancel()
+            hatirlatici_gorevi.cancel()
+
+    # ----------------------------------------------------------------- #
+    # Ortak beyin yolu — sesli tur da, arayüzden gelen metin de buradan geçer
+    # ----------------------------------------------------------------- #
+
+    def _konusucu_yap(self, player: StreamPlayer) -> Konusucu:
+        """Cümle hazır oldukça seslendiren geri çağrıyı üretir."""
+
+        async def konus(cumle: str) -> None:
+            assert self._tts is not None
+            if self._asama is not Asama.KONUSUYOR:
+                self._asamaya_gec(Asama.KONUSUYOR)
+            log.debug("Seslendiriliyor: %r", cumle)
+            await self._tts.speak(cumle, player)
+
+        return konus
+
+    async def _dusun(self, metin: str, on_sentence: Konusucu | None = None) -> Cevap:
+        """Yönlendirici → (hızlı yol | Claude).
+
+        Hızlı yol eşleşirse LLM'e hiç gidilmez. Eşleşmezse Claude'a düşer;
+        anahtar yoksa `BrainError` fırlatır (arayüz bunu kullanıcıya gösterir).
+        """
+        assert self._router is not None
+        with stage("router") as s:
+            yon = await self._router.yonlendir(metin)
+            s["yol"] = "hızlı" if yon.hizli_yol else "claude"
+
+        if yon.hizli_yol:
+            if on_sentence is not None:
+                await on_sentence(yon.cevap)
+            return Cevap(
+                metin=yon.cevap,
+                kaynak=Kaynak.HIZLI_YOL,
+                ayrinti=f"{yon.niyet} · {yon.yontem} · {yon.skor:.2f}",
+                niyet=yon.niyet,
+                skor=yon.skor,
+            )
+
+        if self._brain is None:
+            raise BrainError(
+                "Bu komut hızlı yolda yok, Claude gerekiyor — ama ANTHROPIC_API_KEY tanımlı değil."
+            )
+
+        with stage("beyin+tts") as s:
+            cevap = await self._brain.respond(metin, on_sentence=on_sentence)
+            s["chars"] = len(cevap)
+        # ayrinti boş: rozetin kendisi zaten "claude" yazıyor, tekrarlamayalım.
+        return Cevap(metin=cevap, kaynak=Kaynak.CLAUDE)
+
+    # ----------------------------------------------------------------- #
+    # Metin modu (hata ayıklama — mikrofon/STT atlanır)
+    # ----------------------------------------------------------------- #
+
+    async def _metin_modu(self, komut: str) -> int:
+        log.info("Metin modu: %r", komut)
+        assert self._router is not None
+
+        with stage("router-ısıtma"):
+            await self._router.isin()
+
+        try:
+            cevap = await self._dusun(komut)
+        except BrainError as exc:
+            log.error("%s", exc)
+            return 1
+
+        if cevap.kaynak is Kaynak.HIZLI_YOL:
+            print(f"\n[hızlı yol: {cevap.ayrinti}]")
+        else:
+            print("\n[Claude]")
+        print(f"JARVIS: {cevap.metin}\n")
+
+        if self._tts is not None and self._cfg.tts.voice_id:
+            try:
+                await self._seslendir(cevap.metin)
+            except TtsError as exc:
+                log.warning("Seslendirilemedi: %s", exc)
+        return 0
+
+    # ----------------------------------------------------------------- #
+    # Ses döngüsü
+    # ----------------------------------------------------------------- #
+
+    async def _ses_dongusu(self) -> int:
+        wake = WakeWordDetector(self._cfg.wake)
+        endpointer = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
+
+        # Gömme modeli ~1s sürüyor; arka planda ısıtılır ki ilk komut beklemesin.
+        isitma = asyncio.create_task(self._arka_plan_isitma())
+        # Hatırlatıcı döngüsü JARVIS'in ömrü boyunca çalışır.
+        assert self._hatirlatici is not None
+        hatirlatici_gorevi = asyncio.create_task(self._hatirlatici.calistir())
+
+        async with AudioCapture(self._cfg.audio) as mic:
+            log.info("JARVIS hazır — '%s' diyerek uyandır.", self._cfg.wake.model)
+            self._asamaya_gec(Asama.BEKLIYOR)
+            self._olaylar.yayinla(Olay.HAZIR, sesli=True)
+
+            async for frame in mic.frames():
+                if self._dur.is_set():
+                    break
+                if self._asama is not Asama.BEKLIYOR:
+                    continue
+
+                # Arayüzdeki "Bas-konuş" uyandırma kelimesinin yerine geçer;
+                # mikrofon dinlemesi kapalıyken de çalışır.
+                if self._manuel_tetik.is_set():
+                    self._manuel_tetik.clear()
+                    if self._dur.is_set():
+                        break
+                elif not self._dinleme_acik or not wake.triggered(frame):
+                    continue
+
+                try:
+                    async with self._tur_kilidi:
+                        await self._tur(mic, endpointer)
+                except Exception:  # noqa: BLE001 — tek tur çökmesi JARVIS'i düşürmemeli
+                    log.exception("Tur başarısız")
+                    self._olaylar.yayinla(
+                        Olay.HATA, metin="Tur başarısız oldu — ayrıntı günlükte."
+                    )
+                finally:
+                    self._asamaya_gec(Asama.BEKLIYOR)
+                    wake.reset()
+                    endpointer.reset()
+                    mic.resume()
+                    if self._router is not None:
+                        log.info("Tekrar dinleniyor. (%s)", self._router.istatistik_ozeti())
+                    else:
+                        log.info("Tekrar dinleniyor.")
+
+        isitma.cancel()
+        hatirlatici_gorevi.cancel()
+        return 0
+
+    async def _arka_plan_isitma(self) -> None:
+        """Yönlendirici modelini ve sık kullanılan TTS cevaplarını önceden hazırla."""
+        try:
+            if self._router is not None:
+                with stage("router-ısıtma"):
+                    await self._router.isin()
+            await self._tts_onbellegi_isit()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — ısıtma başarısızlığı JARVIS'i durdurmamalı
+            log.exception("Arka plan ısıtma başarısız (JARVIS yine de çalışır)")
+
+    async def _tts_onbellegi_isit(self) -> None:
+        """Hızlı yolun sık cevaplarını önceden seslendirip diske yaz.
+
+        Bunlar hep aynı metinler olduğu için bir kez üretilir, sonra sonsuza
+        kadar önbellekten çalınır — hızlı yol komutlarının TTS maliyeti sıfır.
+        """
+        if self._tts is None or not self._cfg.tts.cache_enabled:
+            return
+
+        sik_cevaplar = [
+            "Tamam.", "Hallettim.", "Açıldı.", "Duraklatıldı.", "Devam ediyor.",
+            "Ses kapatıldı.", "Sonraki parçaya geçildi.", "Önceki parçaya dönüldü.",
+            "Pencere kapatıldı.", "Şu anda çalan bir şey yok.",
+            "Bir sorun oldu, tekrar dener misin?", "Onayını bekliyorum.",
+        ]
+        uretilen = 0
+        for metin in sik_cevaplar:
+            yol = self._tts._onbellek_yolu(metin)  # noqa: SLF001
+            if yol.is_file():
+                continue
+            try:
+                ses = await self._tts.synthesize(metin)
+                yol.write_bytes(ses)
+                uretilen += 1
+            except Exception:  # noqa: BLE001
+                log.debug("TTS önbelleği ısıtılamadı: %r", metin, exc_info=True)
+                break  # ilk hatada bırak; muhtemelen ağ/kota sorunu
+        if uretilen:
+            log.info("TTS önbelleğine %d sık cevap eklendi", uretilen)
+
+    # ----------------------------------------------------------------- #
+
+    async def _tur(self, mic: AudioCapture, endpointer: SpeechEndpointer) -> None:
+        """Tek bir uyandırma → cevap turu."""
+        zamanlayici = TurnTimer()
+        self._asamaya_gec(Asama.DINLIYOR)
+        t0 = time.perf_counter()
+
+        if self._cfg.wake.beep_on_wake:
+            await beep(self._cfg.audio.sample_rate, self._cfg.audio.output_device)
+        zamanlayici.mark("uyandı")
+
+        # --- Dinle + eşzamanlı yazıya dök ------------------------------
+        with stage("stt") as s:
+            metin = await self._dinle_ve_yaz(mic, endpointer)
+            s["chars"] = len(metin)
+        zamanlayici.mark("stt")
+
+        if not metin:
+            log.info("Konuşma algılanmadı, turu iptal ediyorum.")
+            self._olaylar.yayinla(Olay.BILGI, metin="Konuşma algılanmadı.")
+            return
+
+        log.info("Kullanıcı: %r", metin)
+        self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
+
+        self._asamaya_gec(Asama.DUSUNUYOR)
+        mic.pause()  # TTS'i kendi mikrofonundan duymasın
+
+        player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
+        player.start()
+        seslendir = self._konusucu_yap(player)
+        ilk_ses = asyncio.Event()
+
+        async def cumle_hazir(cumle: str) -> None:
+            if not ilk_ses.is_set():
+                zamanlayici.mark("ilk-ses")
+                ilk_ses.set()
+            await seslendir(cumle)
+
+        basarili = False
+        try:
+            cevap = await self._dusun(metin, on_sentence=cumle_hazir)
+            cevap.sure_ms = (time.perf_counter() - t0) * 1000
+            basarili = True
+            zamanlayici.mark(
+                "hızlı yol" if cevap.kaynak is Kaynak.HIZLI_YOL else "beyin"
+            )
+            cevap.asamalar = zamanlayici.asamalar()
+            log.info("JARVIS: %r", cevap.metin)
+            self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
+        except BrainError as exc:
+            log.error("%s", exc)
+            self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+            player.cancel()
+            await self._duyuru_seslendir("Bir sorun oldu, tekrar dener misin?")
+            return
+        except TtsError as exc:
+            log.error("Seslendirme hatası: %s", exc)
+            self._olaylar.yayinla(Olay.HATA, metin=f"Seslendirilemedi: {exc}")
+            player.cancel()
+            return
+        finally:
+            if basarili:
+                player.done_feeding()
+
+        with stage("çalma"):
+            await player.wait(timeout=60)
+        zamanlayici.mark("çalma")
+        zamanlayici.summary(budget_ms=_BUTCE_MS)
+        self._olaylar.yayinla(
+            Olay.TUR_OLCUM, asamalar=zamanlayici.asamalar(), butce_ms=_BUTCE_MS
+        )
+
+    # ----------------------------------------------------------------- #
+
+    async def _dinle_ve_yaz(self, mic: AudioCapture, endpointer: SpeechEndpointer) -> str:
+        """Kullanıcı konuşurken sesi Deepgram'e akıtır, sustuğunda metni döner."""
+        endpointer.reset()
+
+        async with DeepgramStream(
+            self._cfg.stt, self._cfg.audio, self._cfg.secrets.deepgram_api_key
+        ) as dg:
+            # Uyandırma kelimesinden hemen sonraki ses — komutun ilk hecesi
+            # burada olabilir.
+            preroll = mic.preroll()
+            if preroll.size:
+                kirp = int(
+                    self._cfg.audio.sample_rate * self._cfg.vad.prespeech_ms / 1000
+                )
+                await dg.send_raw(preroll[-kirp:].astype(np.int16).tobytes())
+
+            async for frame in mic.frames():
+                await dg.send(frame)
+                self._seviye_yayinla(frame)
+                if endpointer.update(frame) is Durum.BITTI:
+                    break
+
+            if not endpointer.konusma_algilandi:
+                return ""
+            return await dg.finish()
+
+    # ----------------------------------------------------------------- #
+
+    def _seviye_yayinla(self, frame: np.ndarray) -> None:
+        """Çerçevenin RMS'ini 0..1'e ölçekleyip arayüze gönderir.
+
+        Kazanç 8: konuşma RMS'i tam ölçeğin yaklaşık %2-15'i arasında kalıyor,
+        çarpmadan göstergede hiç kıpırdama görünmüyor.
+        """
+        if not self._olaylar.dinleyici_var(Olay.SES_SEVIYESI):
+            return
+        try:
+            ornekler = frame.astype(np.float32) / 32768.0
+            rms = float(np.sqrt(np.mean(ornekler * ornekler)))
+        except (ValueError, FloatingPointError):
+            return
+        self._olaylar.yayinla(Olay.SES_SEVIYESI, seviye=min(1.0, rms * 8.0))
+
+    async def _seslendir(self, metin: str) -> None:
+        assert self._tts is not None
+        player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
+        player.start()
+        try:
+            await self._tts.speak(metin, player)
+        finally:
+            player.done_feeding()
+        await player.wait(timeout=60)
+
+    async def _duyuru_seslendir(self, metin: str) -> None:
+        """Sistem duyurusu — hata mesajı, onay bildirimi. Sessizce başarısız olur."""
+        try:
+            await self._seslendir(metin)
+        except Exception:  # noqa: BLE001
+            log.debug("Duyuru seslendirilemedi", exc_info=True)

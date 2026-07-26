@@ -1,0 +1,40 @@
+# Beyaz liste — bu dosyada OLMAYAN hiçbir şey çalıştırılmaz.
+# Model ne isterse istesin, burada yoksa reddedilir (kodda zorlanır).
+
+# Sesle açılabilecek uygulamalar.
+# Anahtar = Türkçe söyleniş (küçük harf), değer = çalıştırılabilir komut.
+# NOT: TOML bare key'lerinde ASCII dışı harf olamaz → Türkçe adlar tırnak içinde.
+[apps]
+"firefox"        = "firefox"
+"tarayıcı"       = "firefox"
+"terminal"       = "konsole"
+"konsole"        = "konsole"
+"dosya"          = "dolphin"
+"dosyalar"       = "dolphin"
+"dolphin"        = "dolphin"
+"metin editörü"  = "kate"
+"kate"           = "kate"
+"hesap makinesi" = "kcalc"
+"hesap"          = "kcalc"
+"spotify"        = "spotify"
+"müzik"          = "spotify"
+"kod"            = "code"
+"vscode"         = "code"
+"ayarlar"        = "systemsettings"
+"sistem izleyici" = "plasma-systemmonitor"
+
+# İzinli shell komutları. Sadece bu ADLAR çalıştırılabilir; argümanlar
+# ayrıca kontrol edilir ve kabuk operatörleri (&&, |, ;, `, $()) reddedilir.
+# Hepsi risk=yüksek → her çağrıda onay ister.
+[shell]
+allowed_commands = [
+    "ls", "cat", "head", "tail", "wc", "du", "df",
+    "uptime", "free", "date", "whoami", "hostname",
+    "git", "systemctl", "journalctl",
+]
+# Bu argümanlar hiçbir komutta kabul edilmez (ek güvenlik ağı)
+forbidden_args = ["-rf", "--force", "--no-preserve-root", "/dev/sda", "mkfs"]
+
+# Asla çalıştırılmayacak komutlar — beyaz listeye eklense bile reddedilir.
+[shell.hard_deny]
+commands = ["rm", "dd", "mkfs", "shutdown", "reboot", "chown", "chmod", "sudo", "su", "passwd"]
