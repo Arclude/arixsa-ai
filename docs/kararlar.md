@@ -433,3 +433,198 @@ tamamı çalışmıyor.
 yüzden yazıldığı andan beri bozuktu ve ancak gerçekten çalıştırılınca ortaya
 çıktı. Kabuk betikleri sözdizimi kontrolüyle değil, **çalıştırılarak**
 doğrulanmalı.
+
+---
+
+## K-017 — İkinci beyin arka ucu: OpenAI uyumlu sağlayıcılar
+
+**Karar:** `[brain] provider` ile iki arka uç: `"anthropic"` (mevcut, Anthropic
+SDK + `tool_runner`) ve `"openai"` (`/v1/chat/completions` konuşan her servis).
+Varsayılan kurulum artık Gemini `gemini-3.1-flash-lite`.
+
+**Neden:** Anthropic'e doğrudan erişim her kurulumda mümkün olmuyor. Aracı
+servisler (agentrouter vb.) resmî Claude Code istemcisi dışındaki istekleri
+`401 unauthorized client` ile reddediyor — bunu aşmak istemci kimliği taklidi
+gerektirir, yapılmadı. Tek sağlayıcıya bağlı kalmak yerine `base_url` + `model`
+ile değiştirilebilir bir arka uç yazıldı; aynı kod OpenRouter, DeepSeek, Groq
+ve yerel Ollama ile de çalışır.
+
+**Ne kaybedildi:** `thinking`, `cache_control` ve sunucu taraflı web arama
+Anthropic'e özgü. Web arama `openai` sağlayıcısında sessizce düşmüyor —
+kurulumda uyarı loglanıyor.
+
+**Model seçimi — ölçüm (ilk parça, Türkçe, araç şemasıyla):**
+
+| model | gecikme | araç çağırma |
+|---|---|---|
+| gemini-3.1-flash-lite | **0.63-0.71 sn** | tek + paralel doğru |
+| gemini-3.6-flash | 2.53-4.27 sn | şemayla HTTP 400 |
+| gemini-3.5-flash | 6.67 sn | — |
+
+Düşünme adımı sesli asistanda doğrudan gecikme: aynı model `reasoning_effort`
+açıkken 2.5-4.3 sn, `"none"` ile 0.63-0.71 sn. Varsayılan `"none"`.
+
+**Canlı geliştirmede çıkan üç bozukluk** (üçü de `tests/test_openai_uyumlu.py`
+ile kilitlendi):
+
+1. **Paralel çağrılar birbirine yapışıyordu.** Gemini `index` alanını tool_call
+   nesnesinin içine koymuyor — choice'taki `index: 0` başka şey. `index`i 0
+   varsayınca iki ayrı çağrı tek kayda çöküyor ve argümanlar birleşiyordu:
+   `{"ad":"Firefox"}{"yuzde":20}` → JSON çözümlenemez → araç hiç çalışmaz.
+   Anahtar sırası artık `index` → `id` → sıra numarası.
+
+2. **Gemini 3.x düşünce imzası.** İlk araç çağrısına iliştirilen
+   `extra_content.google.thought_signature` devam isteğinde aynen geri
+   gönderilmezse sunucu `400 missing a thought_signature` veriyor. Araçlı her
+   tur ikinci istekte ölüyordu.
+
+3. **Başarısız tur geçmişi kirletiyordu.** Hata alan turun kullanıcı mesajı
+   `_gecmis`'te kalınca model sonraki turda birikmiş isteklerin hepsini birden
+   çağırmaya çalışıyordu ("saat kaç" başarısız olduktan sonra "not al" turunda
+   ikisini birden). `BrainError` yakalanınca mesaj geçmişten düşürülüyor.
+
+---
+
+## K-018 — Yerel ses: faster-whisper + Piper
+
+**Karar:** `[stt] provider = "yerel"` (faster-whisper `base`, CPU/int8) ve
+`[tts] provider = "piper"` (`tr_TR-dfki-medium`) varsayılan oldu. Deepgram ve
+ElevenLabs yolları duruyor, sağlayıcı ayarıyla seçiliyor.
+
+**Neden:** kullanıcı bulut servislerine kayıt olmak istemedi. Yan kazanç: ses
+artık bilgisayardan hiç çıkmıyor (uyandırma kelimesi zaten yereldi, şimdi
+zincirin tamamı yerel), maliyet sıfır, kota yok.
+
+**STT model seçimi — ölçüm** (Ryzen 5 7235HS, 6 iş parçacığı, int8, 2.4-3.4 sn
+Türkçe konuşma):
+
+| model | süre | not |
+|---|---|---|
+| tiny | 0.35 sn | doğruluk yetersiz: "tokuz damarket", "Helyi Cervis" |
+| **base** | **0.57 sn** | seçilen |
+| small | 1.50 sn | base'e belirgin üstünlük yok, 3 kat yavaş |
+
+CUDA denendi, `libcublas.so.12` bulunamadı — CPU yeterli olduğu için
+kurcalanmadı. `[stt] yerel_cihaz = "cuda"` ile açılabilir.
+
+**`initial_prompt` = Deepgram'in keyterm'ü.** Onsuz "Firefox'u aç" → "File
+Fox'u aç", "Jarvis" → "Cervis" çıkıyordu. `[stt] keyterms` listesi ipucu
+olarak verilince ikisi de düzeldi — aynı liste iki sağlayıcıyı da besliyor.
+
+**TTS — Piper ölçümü:** "Tamam." 0.07 sn, 3 sn'lik cümle 0.15 sn (gerçek
+zamanın ~20 katı). ElevenLabs'in ~75 ms akış gecikmesiyle aynı sınıfta.
+Bu yüzden **Piper'da TTS önbelleği yok**: üretim zaten diskten okumak kadar
+hızlı ve ücretsiz. `_onbellek_yolu()` `None` dönüyor, ısıtma döngüsü atlıyor.
+
+**Üç tuzak** (üçü de `tests/test_yerel_ses.py` ile kilitlendi):
+
+1. **Örnekleme hızı.** Piper 22050 Hz üretiyor, ElevenLabs 16000. Oynatıcı
+   `TtsCfg.sample_rate` ile açılıyor; sağlayıcıya duyarlı yapılmasaydı ses
+   tiz/pes çalacak ve sebebi kolay anlaşılmayacaktı.
+
+2. **`voice_id` bağımlılığı.** "TTS hazır mı" kontrolü `self._tts is not None
+   and cfg.tts.voice_id` idi. `voice_id` yalnızca ElevenLabs'e ait, Piper'da
+   hep boş — düzeltilmeseydi yerel TTS sessizce hiç konuşmayacaktı. Kurucu
+   zaten doğruladığı için kontrol `self._tts is not None`e indirildi.
+
+3. **Whisper sayıları rakama çeviriyor.** "yüzde kırk" → "%40". Hızlı yol
+   regex'leri sözcük biçimini bekliyor; `YerelStream._duzelt` geri çeviriyor,
+   yoksa komut gereksiz yere dil modeline düşüyordu.
+
+**Model ısıtması zorunlu.** Whisper ilk kullanımda indirilip yükleniyor;
+`stt_hazirla()` açılışta arka planda çağrılmazsa bu süre ilk komutun üstüne
+biniyor.
+
+---
+
+## K-019 — VAD ölçek hatası: sesli mod hiç çalışmıyordu
+
+**Bulgu:** `vad.py`, sesi Silero'ya vermeden önce `/32768.0` ile [-1,1]
+aralığına indiriyordu. openWakeWord'ün sarmalayıcısı ise **ham int16** bekliyor
+("must be 16 khz and 16-bit PCM format"). Ölçek küçülünce model konuşmayı hiç
+göremiyor, JARVIS her turda "uyandırma sonrası konuşma gelmedi" deyip turu
+iptal ediyordu. Uyandırma kelimesi çalıştığı için hata "mikrofon bozuk" gibi
+görünüyordu.
+
+Aynı gerçek kayıtta ölçüldü:
+
+| ölçek | en yüksek skor | eşik üstü çerçeve |
+|---|---|---|
+| `[-1,1]` (hatalı) | 0.112 | 0 / 150 |
+| int16 (doğru) | 0.999 | 50 / 150 |
+
+**İkinci hata:** `frame_size` yakalama çerçevesini tam bölmeli. 80ms @ 16kHz =
+1280 örnek; Silero'nun varsayılanı 480 bunu bölmüyor (1280/480 = 2.67), 640
+bölüyor. Bölmeyen değer artık kurulumda `ValueError` fırlatıyor.
+
+**Neden geç bulundu:** `_konusma_var` içindeki `except Exception` hatayı DEBUG
+seviyesinde yutup enerji eşiğine düşüyordu. Artık ilk hatada WARNING basıyor —
+bu yol sürekli çalışıyorsa VAD fiilen kapalıdır ve bu görünür olmalı.
+
+**Ders:** ses zincirinde her bileşen kendi ölçeğini bekliyor. Whisper float
+[-1,1], openWakeWord VAD int16, oynatıcı int16. Dönüşüm noktaları yorumla
+işaretlendi.
+
+---
+
+## K-020 — Kısa uyandırma ve devam penceresi
+
+**Karar:** `[wake] threshold` 0.50 → **0.30**, `[wake] followup_s = 8.0`.
+
+**Eşik — ölçüm** (Piper'la üretilen ifadeler, hey_jarvis modeli):
+
+| söylenen | skor |
+|---|---|
+| "Hey Jarvis" | 0.976 |
+| "Jarvis" | 0.393 |
+| "Jarvis saat kaç" (tek nefes) | 0.003 |
+| "hey jarvis saat kaç" | 0.874 |
+| sıradan Türkçe cümleler | 0.000 |
+
+0.30 eşiği "Jarvis"i tek başına yakalıyor, sıradan konuşma 0.000'da kaldığı
+için arada geniş boşluk var. **Sınır:** "Jarvis"ten sonra kısa duraklama
+gerekiyor; tek nefeste söylenirse skor 0.003'e düşüyor. Yanlış tetikleme
+ucuz — VAD konuşma görmezse tur ~3 sn'de kendini iptal ediyor.
+
+**Devam penceresi:** cevap seslendirildikten sonra 8 sn boyunca uyandırma
+kelimesi istenmiyor; konuşma başlaması tetikleme sayılıyor. İki tuzak:
+
+1. Pencere seslendirme **bittikten** sonra açılır, yoksa JARVIS kendi sesini
+   komut sanar.
+2. Tek çerçeve yetmez — kapı çarpması bir çerçevede konuşma gibi görünüyor.
+   Art arda 3 çerçeve (240ms) istenir.
+
+---
+
+## K-021 — Web araçları: kabuk yerine sabit uç noktalar
+
+**Sorun:** Gemini'de sunucu taraflı web arama yok (Google Search grounding
+ücretsiz katmanda kapalı — her modelde HTTP 429). Arama olmayınca model
+kendine yol aradı ve gerçekte şunu yaptı:
+
+    Kullanıcı: "hava durumunu söyler misin"   (STT: "Bal havudurumu…")
+    Model    : komut_calistir(bash, -c "curl -s 'wttr.in/Bal?format=3'")
+               → YÜKSEK riskli araç → onay diyaloğu
+
+Yani kabuk, olmayan bir aracın yerine geçiyordu — ve yanlış duyulan bir
+cümleden kabuk komutu üretiliyordu.
+
+**Karar:** `hava_durumu` (wttr.in) ve `bilgi_ara` (Vikipedi) araçları.
+Sabit URL, daraltılmış parametre, kabuk yok → DÜŞÜK risk, onaysız. Onay
+kapısını gevşetmek yerine modelin ona ihtiyaç duymasını ortadan kaldırdık.
+
+Dönen metin `sarmala()` ile `<guvenilmeyen_icerik>` etiketine alınır (K-014).
+
+---
+
+## K-022 — Spotify: MPRIS'te oynatıcı seçimi
+
+**Bulgu:** `medya_kontrol` hangi oynatıcıyı hedeflediğini söyleyemiyordu.
+Makinede aynı anda üç MPRIS oynatıcısı açıktı (`brave.instance3707`,
+`plasma-browser-integration`, `spotify`); playerctl ön ek verilmezse kendi
+seçtiğini kontrol ediyor. Sonuç: "Spotify'da müziği başlat" tarayıcıdaki
+YouTube videosunu oynatıyordu.
+
+**Karar:** araca `oynatici` parametresi (playerctl `-p`), ad ön ek eşleşmesiyle
+bulunuyor (`brave` → `brave.instance3707`). Kataloğa üç Spotify niyeti eklendi
+ki bu komutlar hızlı yolda kalsın.

@@ -53,7 +53,13 @@ class Brain:
                 "ANTHROPIC_API_KEY boş — ~/.config/jarvis/secrets.env doldur"
             )
         self._cfg = cfg
-        self._client = AsyncAnthropic(api_key=cfg.secrets.anthropic_api_key)
+        istemci_ek: dict[str, Any] = {}
+        if cfg.brain.base_url:
+            istemci_ek["base_url"] = cfg.brain.base_url
+            log.info("Anthropic uç noktası: %s", cfg.brain.base_url)
+        self._client = AsyncAnthropic(
+            api_key=cfg.secrets.anthropic_api_key, **istemci_ek
+        )
         self._gecmis: list[dict] = []
 
         # Sunucu taraflı araçlar Anthropic'te çalışır — bizim tarafımızda

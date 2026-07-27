@@ -23,7 +23,7 @@ from jarvis.brain.turkce_sayi import metinden_sayi_cikar, sayiya_cevir
 from jarvis.config import RouterCfg, load_config
 from jarvis.security.confirm import OtomatikRet
 from jarvis.security.policy import Politika, Risk, politika_ayarla
-from jarvis.tools import desktop, files, shell  # noqa: F401 — araçları kaydeder
+from jarvis.tools import desktop, files, notes, shell, web  # noqa: F401 — araçları kaydeder
 from jarvis.tools.registry import KAYIT
 
 fastembed = pytest.importorskip("fastembed", reason="router ekstrası kurulu değil")

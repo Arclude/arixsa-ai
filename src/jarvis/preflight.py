@@ -194,17 +194,63 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
                    f"chmod 600 {SECRETS_PATH}")
     )
 
-    for etiket, deger, nereden in (
-        ("ANTHROPIC_API_KEY", cfg.secrets.anthropic_api_key, "console.anthropic.com"),
-        ("DEEPGRAM_API_KEY", cfg.secrets.deepgram_api_key, "console.deepgram.com"),
-        ("ELEVENLABS_API_KEY", cfg.secrets.elevenlabs_api_key, "elevenlabs.io"),
-    ):
+    # Beyin anahtarı sağlayıcıya göre değişir — kullanılmayanı sorma.
+    beyin_anahtari = (
+        ("GEMINI_API_KEY / OPENAI_API_KEY", cfg.secrets.openai_api_key,
+         "aistudio.google.com/apikey")
+        if cfg.brain.provider == "openai"
+        else ("ANTHROPIC_API_KEY", cfg.secrets.anthropic_api_key,
+              "console.anthropic.com")
+    )
+    gerekli = [beyin_anahtari]
+    if cfg.stt.provider == "deepgram":
+        gerekli.append(
+            ("DEEPGRAM_API_KEY", cfg.secrets.deepgram_api_key, "console.deepgram.com")
+        )
+    if cfg.tts.provider == "elevenlabs":
+        gerekli.append(
+            ("ELEVENLABS_API_KEY", cfg.secrets.elevenlabs_api_key, "elevenlabs.io")
+        )
+
+    for etiket, deger, nereden in gerekli:
         out.append(
             Sonuc("ok", etiket, f"…{deger[-4:]}") if deger
             else Sonuc("hata", etiket, "boş", f"{nereden} adresinden al")
         )
 
-    if not cfg.tts.voice_id:
+    out.extend(_yerel_ses_kontrolleri(cfg))
+    return out
+
+
+def _yerel_ses_kontrolleri(cfg) -> list[Sonuc]:
+    """Yerel STT/TTS için paket ve model dosyası kontrolleri."""
+    out: list[Sonuc] = []
+
+    if cfg.stt.provider == "yerel":
+        try:
+            import faster_whisper  # noqa: F401
+
+            out.append(Sonuc("ok", "Yerel STT", f"faster-whisper · {cfg.stt.yerel_model}"))
+        except ImportError:
+            out.append(
+                Sonuc("hata", "Yerel STT", "faster-whisper kurulu değil",
+                      "uv sync --extra yerel")
+            )
+    else:
+        out.append(Sonuc("ok", "STT sağlayıcı", f"{cfg.stt.provider} · {cfg.stt.model}"))
+
+    if cfg.tts.provider == "piper":
+        yol = cfg.tts.piper_model_yolu
+        if not yol.is_file():
+            out.append(
+                Sonuc("hata", "Piper sesi", f"{cfg.tts.piper_voice} indirilmemiş",
+                      f"uv run python -m piper.download_voices {cfg.tts.piper_voice} "
+                      f"--data-dir {yol.parent}")
+            )
+        else:
+            mb = yol.stat().st_size / 1024 / 1024
+            out.append(Sonuc("ok", "Piper sesi", f"{cfg.tts.piper_voice} ({mb:.0f}MB)"))
+    elif not cfg.tts.voice_id:
         out.append(
             Sonuc("hata", "TTS voice_id", "seçilmedi",
                   "config/jarvis.toml → [tts] voice_id (Türkçe bir ses seç)")

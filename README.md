@@ -5,11 +5,11 @@ Türkçe sesli AI masaüstü asistanı — CachyOS / KDE Plasma / Wayland için.
 "Hey Jarvis" de, konuş, o da bilgisayarı yönetsin.
 
 ```
- Mikrofon ─▶ Uyandırma (yerel) ─▶ VAD ─▶ Deepgram ─┬─▶ HIZLI YOL ──────┐
-             openWakeWord        Silero   Nova-3 tr │   ~15ms · $0      │
-             ▲ ses buraya kadar                     │                   ▼
-               bilgisayardan çıkmaz                 └─▶ Claude Opus 5 ─▶ ElevenLabs ─▶ Hoparlör
-                                                        ~1-2s · ~$0.01    Flash v2.5
+ Mikrofon ─▶ Uyandırma (yerel) ─▶ VAD ─▶ Whisper ──┬─▶ HIZLI YOL ──────┐
+             openWakeWord        Silero   base·yerel │   ~15ms · $0      │
+             ▲ ses hiç bilgisayardan                 │                   ▼
+               çıkmıyor — STT ve TTS de yerel        └─▶ DİL MODELİ ───▶ Piper ─▶ Hoparlör
+                                                        ~1s              ~0.1s·yerel
 ```
 
 **Durum:** Faz 1, 2, 4 ve masaüstü arayüzü tamamlandı — sesli döngü, hızlı yol
@@ -70,14 +70,39 @@ Python 3.11 sabitlenmiştir ve `uv` kendi kopyasını indirir — sistem Python'
 `~/.config/jarvis/secrets.env` dosyasını doldur (mod 600 olmalı, JARVIS aksi
 halde başlamayı reddeder):
 
-| Anahtar | Nereden | Ne için |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | console.anthropic.com | Beyin |
-| `DEEPGRAM_API_KEY` | console.deepgram.com | Konuşma tanıma (yeni hesaba $200 kredi) |
-| `ELEVENLABS_API_KEY` | elevenlabs.io | Seslendirme |
+Varsayılan kurulumda **tek anahtar yeter** — konuşma tanıma ve seslendirme
+yerel çalışıyor:
 
-Ayrıca `config/jarvis.toml` içinde `[tts] voice_id` doldurulmalı — ElevenLabs'ten
-Türkçe konuşabilen bir ses seç.
+| Anahtar | Nereden | Ne zaman gerekli |
+|---|---|---|
+| `GEMINI_API_KEY` | aistudio.google.com/apikey | Her zaman (kart gerekmez) |
+| `ANTHROPIC_API_KEY` | console.anthropic.com | `[brain] provider = "anthropic"` ise |
+| `DEEPGRAM_API_KEY` | console.deepgram.com | `[stt] provider = "deepgram"` ise |
+| `ELEVENLABS_API_KEY` | elevenlabs.io | `[tts] provider = "elevenlabs"` ise |
+
+**Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
+
+```bash
+uv sync --extra yerel
+uv run python -m piper.download_voices tr_TR-dfki-medium \
+    --data-dir ~/.local/share/jarvis/piper
+```
+
+Whisper `small` modeli ilk çalıştırmada kendiliğinden iniyor (~480MB). Gerçek
+mikrofon kaydında ölçülen: STT 2.3 sn, TTS 0.15 sn. `base` daha hızlı ama
+gerçek mikrofonda saçmalıyor ("hava durumu" → "Avadurumu") — ayrıntı
+`docs/kararlar.md` K-018.
+
+ElevenLabs'e geçersen `config/jarvis.toml` içinde `[tts] voice_id` doldurulmalı.
+
+**Beyin sağlayıcısı seçilebilir.** `[brain] provider` iki değer alır:
+
+| provider | model / base_url | Notu |
+|---|---|---|
+| `"openai"` *(varsayılan)* | `gemini-3.1-flash-lite` @ `generativelanguage.googleapis.com/v1beta/openai` | `/v1/chat/completions` konuşan her servis: Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama. Sağlayıcı değiştirmek `base_url` + `model` yazmaktan ibaret. |
+| `"anthropic"` | `claude-opus-5` | `thinking`, prompt önbelleği ve sunucu taraflı web arama yalnızca burada. |
+
+Ölçülen gecikme ve model karşılaştırması: `docs/kararlar.md` K-017.
 
 ### 5. Kontrol et
 
@@ -144,6 +169,9 @@ journalctl --user -u jarvis -f
 
 ### Örnek komutlar
 
+"Jarvis" *(kısa duraklama)* ya da "Hey Jarvis" ile uyanır. Cevaptan sonraki
+8 saniye içinde uyandırma kelimesi gerekmez — arka arkaya komut verebilirsin.
+
 > "Hey Jarvis" … *bip* … "saat kaç"
 > "Hey Jarvis, Firefox aç"
 > "Hey Jarvis, sesi biraz kıs"
@@ -153,6 +181,7 @@ journalctl --user -u jarvis -f
 > "Hey Jarvis, on dakika sonra çayı hatırlat"
 > "Hey Jarvis, bugün hava nasıl"
 > "Hey Jarvis, kargo şifresini not al"
+> "Hey Jarvis, Spotify'da müziği başlat"
 
 Bu komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
 
@@ -199,6 +228,8 @@ açılışta bildirilir (12 saatten eskiler sessizce kapatılır).
 **Web araması** Claude'un sunucu taraflı aracını kullanır — ayrı bir API
 anahtarı gerekmez. Hava durumu, döviz, haber, güncel bilgi buradan gelir.
 Kapatmak için: `config/jarvis.toml` → `[web] arama_etkin = false`.
+Yalnızca `provider = "anthropic"` ile çalışır; `"openai"` sağlayıcılarında
+devre dışı kalır ve kurulumda uyarı loglanır.
 
 > ⚠️ Web arama sonuçları `<guvenilmeyen_icerik>` ile **sarmalanamıyor** (aramayı
 > Anthropic'in sunucusu yapıyor, sonuçlar bizim sürecimizden geçmiyor). Kötü
@@ -258,9 +289,10 @@ config/     jarvis.toml (ayarlar), allowlist.toml (beyaz liste),
             intents.toml (hızlı yol kataloğu)
 src/jarvis/
   audio/    capture, wake (openWakeWord), vad (Silero), player
-  stt/      deepgram (WebSocket streaming)
-  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme)
-  brain/    agent (Claude tool_runner + web arama), prompts,
+  stt/      deepgram (WebSocket streaming), yerel (faster-whisper)
+  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper)
+  brain/    agent (Claude tool_runner + web arama),
+            openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman
   tools/    registry (onay kapısı), desktop, files (yol doğrulama),
             shell (beyaz liste), notes (not + hatırlatıcı)

@@ -1,0 +1,183 @@
+"""VAD ölçek hatası, devam penceresi ve web araçları testleri.
+
+Buradaki ilk test grubu, sesli modun hiç çalışmamasına yol açan hatayı
+kilitliyor. `vad.py` sesi Silero'ya vermeden önce `/32768.0` ile [-1,1]
+aralığına indiriyordu; openWakeWord'ün sarmalayıcısı ise ham int16 bekliyor.
+Sonuç: model konuşmayı hiç görmüyor, JARVIS her turda "konuşma gelmedi" deyip
+turu iptal ediyordu. Aynı kayıtta ölçülen fark:
+
+    [-1,1] ölçek : en yüksek skor 0.112 → 150 çerçevenin 0'ı eşik üstü
+    int16 ölçek  : en yüksek skor 0.999 → 150 çerçevenin 50'si eşik üstü
+
+Ayrıca `frame_size` yakalama çerçevesini tam bölmeli; 1280 örneği Silero'nun
+varsayılanı olan 480 bölmüyor.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from jarvis.audio.vad import Durum, SpeechEndpointer
+from jarvis.config import AudioCfg, VadCfg
+
+
+class SahteVad:
+    """Kendisine verilen ölçeği kaydeden sahte Silero."""
+
+    def __init__(self, skor: float = 0.9):
+        self.skor = skor
+        self.gorulen: list[np.ndarray] = []
+        self.frame_size: list[int] = []
+
+    def predict(self, x, frame_size=480):
+        self.gorulen.append(np.asarray(x))
+        self.frame_size.append(frame_size)
+        return self.skor
+
+    def reset_states(self):
+        pass
+
+
+@pytest.fixture
+def ep(monkeypatch):
+    def yap(skor=0.9, **vad):
+        e = SpeechEndpointer(VadCfg(**vad), AudioCfg())
+        e._vad = SahteVad(skor)
+        return e
+
+    return yap
+
+
+def _cerceve(genlik: int = 8000) -> np.ndarray:
+    return (np.sin(np.linspace(0, 40, 1280)) * genlik).astype(np.int16)
+
+
+# --------------------------------------------------------------------------- #
+# Ölçek — asıl regresyon
+# --------------------------------------------------------------------------- #
+
+
+def test_vade_int16_olceginde_verilir(ep):
+    """`/32768.0` geri eklenirse bu test düşer ve sesli mod yine sağır kalır."""
+    e = ep()
+    e.update(_cerceve(8000))
+    gorulen = e._vad.gorulen[0]
+    assert np.abs(gorulen).max() > 1000, (
+        "VAD'e [-1,1] ölçeğinde ses verilmiş — openWakeWord int16 bekliyor"
+    )
+
+
+def test_frame_size_cerceveyi_tam_bolmeli(ep):
+    e = ep()
+    e.update(_cerceve())
+    fs = e._vad.frame_size[0]
+    assert 1280 % fs == 0, f"frame_size {fs} 1280 örneği tam bölmüyor"
+
+
+def test_bolmeyen_frame_size_kurulumda_reddedilir():
+    with pytest.raises(ValueError, match="tam bölmeli"):
+        SpeechEndpointer(VadCfg(silero_frame_size=480), AudioCfg())
+
+
+# --------------------------------------------------------------------------- #
+# Konuşma sonu tespiti
+# --------------------------------------------------------------------------- #
+
+
+def test_konusma_sonrasi_sessizlik_turu_bitirir(ep):
+    e = ep(skor=0.9)
+    for _ in range(5):
+        assert e.update(_cerceve()) is Durum.KONUSUYOR
+    e._vad.skor = 0.0  # sustu
+    durum = Durum.KONUSUYOR
+    for _ in range(20):
+        durum = e.update(_cerceve(0))
+        if durum is Durum.BITTI:
+            break
+    assert durum is Durum.BITTI
+    assert e.konusma_algilandi
+
+
+def test_hic_konusma_gelmezse_yanlis_tetikleme(ep):
+    e = ep(skor=0.0)
+    durum = Durum.SESSIZ
+    for _ in range(60):
+        durum = e.update(_cerceve(0))
+        if durum is Durum.BITTI:
+            break
+    assert durum is Durum.BITTI
+    assert not e.konusma_algilandi
+
+
+def test_vad_cokerse_enerjiye_duser(ep, caplog):
+    """Sessizce sağır kalmak yerine uyarı basıp enerji eşiğine düşmeli."""
+    e = ep()
+
+    def patla(*a, **k):
+        raise RuntimeError("onnx patladı")
+
+    e._vad.predict = patla
+    assert e.update(_cerceve(20000)) is Durum.KONUSUYOR   # yüksek enerji
+    assert any("VAD çalışmıyor" in r.message for r in caplog.records)
+
+
+# --------------------------------------------------------------------------- #
+# Devam penceresi
+# --------------------------------------------------------------------------- #
+
+
+def test_devam_penceresi_tek_cerceveyle_tetiklenmez(ep):
+    """Kapı çarpması tek çerçevede konuşma gibi görünebiliyor."""
+    e = ep(skor=0.9)
+    assert e.konusma_basladi(_cerceve()) is False
+    assert e.konusma_basladi(_cerceve()) is False
+    assert e.konusma_basladi(_cerceve()) is True   # 3. ardışık çerçeve
+
+
+def test_devam_penceresi_kesintide_sifirlanir(ep):
+    e = ep(skor=0.9)
+    e.konusma_basladi(_cerceve())
+    e.konusma_basladi(_cerceve())
+    e._vad.skor = 0.0
+    assert e.konusma_basladi(_cerceve(0)) is False   # sayaç sıfırlandı
+    e._vad.skor = 0.9
+    assert e.konusma_basladi(_cerceve()) is False
+    assert e.konusma_basladi(_cerceve()) is False
+    assert e.konusma_basladi(_cerceve()) is True
+
+
+# --------------------------------------------------------------------------- #
+# Web araçları — onay kapısına takılmamalı
+# --------------------------------------------------------------------------- #
+
+
+def test_web_araclari_dusuk_riskli():
+    """Yüksek riskli olsalar hava durumu her sorulduğunda onay diyaloğu açılırdı.
+
+    Bu araçların varlık sebebi zaten `komut_calistir`'ın (YÜKSEK) yerini
+    almak: model arama olmayınca kabuktan curl çalıştırmaya kalkıyordu.
+    """
+    from jarvis.security.policy import Risk
+    from jarvis.tools import web  # noqa: F401 — araçları kaydeder
+    from jarvis.tools.registry import KAYIT
+
+    for ad in ("hava_durumu", "bilgi_ara"):
+        assert KAYIT[ad].risk is Risk.DUSUK
+
+
+@pytest.mark.parametrize(
+    ("ham", "beklenen"),
+    [
+        ("; rm -rf /", "rm -rf"),
+        ("Istanbul", "Istanbul"),
+        ("İzmir", "İzmir"),
+        ("<script>", "script"),
+        ("a" * 200, "a" * 60),
+    ],
+)
+def test_url_parametresi_daraltilir(ham: str, beklenen: str):
+    """STT'den gelen metin doğrudan URL'ye yazılmamalı."""
+    from jarvis.tools.web import _temizle
+
+    assert _temizle(ham) == beklenen

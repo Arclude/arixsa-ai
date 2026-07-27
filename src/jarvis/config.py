@@ -54,6 +54,9 @@ class AudioCfg(BaseModel):
 
 
 class WakeCfg(BaseModel):
+    # Cevaptan sonra uyandırma kelimesi istemeden komut kabul edilen süre.
+    # 0 = kapalı (her komut için "Hey Jarvis" gerekir).
+    followup_s: float = Field(8.0, ge=0.0)
     model: str = "hey_jarvis"
     threshold: float = Field(0.5, ge=0.0, le=1.0)
     cooldown_s: float = 2.0
@@ -73,37 +76,104 @@ class VadCfg(BaseModel):
     silence_ms: int = 700
     prespeech_ms: int = 300
     max_utterance_s: int = 20
+    # Silero'ya verilen alt parça boyutu. Yakalama çerçevesini TAM BÖLMELİ
+    # (80ms @ 16kHz = 1280 örnek): 640 böler, Silero'nun varsayılanı 480 bölmez.
+    silero_frame_size: int = Field(640, gt=0)
 
 
 class SttCfg(BaseModel):
+    # "deepgram" = bulut, API anahtarı gerekir.
+    # "yerel"    = faster-whisper, çevrimdışı, ücretsiz.
     provider: str = "deepgram"
     model: str = "nova-3"
     language: str = "tr"
+    # Yanlış duyulan özel adlar. Deepgram'de keyterm, yerelde initial_prompt
+    # olarak verilir — ikisinde de "Firefox"un "File Fox" çıkmasını önler.
     keyterms: list[str] = Field(default_factory=list)
+    # --- yalnızca provider="yerel" ---
+    yerel_model: str = "small"
+    yerel_cihaz: str = "cpu"
+    yerel_hesap_tipi: str = "int8"
+    yerel_is_parcacigi: int = 6
+    yerel_beam: int = 5
+    # Sessizliği kırpar. Hem doğruluğu hem HIZI artırıyor: aynı kayıtta
+    # filtresiz 10.59sn, filtreli 2.27sn (docs/kararlar.md K-018).
+    yerel_vad_filtre: bool = True
+
+    @field_validator("provider")
+    @classmethod
+    def _provider(cls, v: str) -> str:
+        allowed = {"deepgram", "yerel"}
+        if v not in allowed:
+            raise ValueError(f"[stt] provider {sorted(allowed)} içinden biri olmalı")
+        return v
 
 
 class TtsCfg(BaseModel):
+    # "elevenlabs" = bulut, API anahtarı gerekir.
+    # "piper"      = yerel, çevrimdışı, ücretsiz.
     provider: str = "elevenlabs"
     model: str = "eleven_flash_v2_5"
     voice_id: str = ""
     output_format: str = "pcm_16000"
     speak_first_sentence_early: bool = True
     cache_enabled: bool = True
+    # --- yalnızca provider="piper" ---
+    piper_voice: str = "tr_TR-dfki-medium"
+    piper_data_dir: str = "~/.local/share/jarvis/piper"
+
+    @field_validator("provider")
+    @classmethod
+    def _provider(cls, v: str) -> str:
+        allowed = {"elevenlabs", "piper"}
+        if v not in allowed:
+            raise ValueError(f"[tts] provider {sorted(allowed)} içinden biri olmalı")
+        return v
+
+    @property
+    def piper_model_yolu(self) -> Path:
+        return _expand(self.piper_data_dir) / f"{self.piper_voice}.onnx"
 
     @property
     def sample_rate(self) -> int:
-        """pcm_16000 -> 16000. ElevenLabs PCM formatı adında hızı taşır."""
+        """Oynatıcının açılacağı hız. Yanlışsa ses tiz/pes çalar.
+
+        Piper sesleri 22050 Hz üretiyor; ElevenLabs'te hız format adında
+        taşınıyor (pcm_16000 -> 16000).
+        """
+        if self.provider == "piper":
+            return 22050
         if self.output_format.startswith("pcm_"):
             return int(self.output_format.removeprefix("pcm_"))
         return 44100
 
 
 class BrainCfg(BaseModel):
+    # "anthropic" = api.anthropic.com (thinking + prompt cache + web arama).
+    # "openai"    = /v1/chat/completions konuşan her sağlayıcı (Gemini,
+    #               OpenRouter, DeepSeek, Groq, yerel Ollama).
+    provider: str = "anthropic"
     model: str = "claude-opus-5"
     effort: str = "low"
+    # Yalnızca provider="openai": sağlayıcının düşünme adımı. Sesli asistanda
+    # düşünme = doğrudan gecikme; ölçüm için bkz. docs/kararlar.md K-017.
+    # Boş string = parametreyi hiç gönderme (kabul etmeyen sağlayıcılar için).
+    reasoning_effort: str = "none"
     max_tokens: int = 2048
     max_tool_iterations: int = 8
     prompt_cache: bool = True
+    # Boş = api.anthropic.com. Anthropic uyumlu bir uç nokta (kurumsal proxy,
+    # Bedrock/Vertex geçidi, kendi aracın) kullanıyorsan buraya yaz.
+    # ANTHROPIC_BASE_URL ortam değişkeni bunu ezer.
+    base_url: str = ""
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not v.startswith(("http://", "https://")):
+            raise ValueError("base_url http:// veya https:// ile başlamalı")
+        return v
 
     @field_validator("effort")
     @classmethod
@@ -111,6 +181,22 @@ class BrainCfg(BaseModel):
         allowed = {"low", "medium", "high", "xhigh", "max"}
         if v not in allowed:
             raise ValueError(f"effort {sorted(allowed)} içinden biri olmalı")
+        return v
+
+    @field_validator("provider")
+    @classmethod
+    def _provider(cls, v: str) -> str:
+        allowed = {"anthropic", "openai"}
+        if v not in allowed:
+            raise ValueError(f"provider {sorted(allowed)} içinden biri olmalı")
+        return v
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _reasoning_effort(cls, v: str) -> str:
+        allowed = {"", "none", "low", "medium", "high"}
+        if v not in allowed:
+            raise ValueError(f"reasoning_effort {sorted(allowed)} içinden biri olmalı")
         return v
 
 
@@ -186,6 +272,8 @@ class Allowlist(BaseModel):
 
 class Secrets(BaseModel):
     anthropic_api_key: str = ""
+    # provider="openai" için: GEMINI_API_KEY veya OPENAI_API_KEY.
+    openai_api_key: str = ""
     deepgram_api_key: str = ""
     elevenlabs_api_key: str = ""
 
@@ -193,6 +281,7 @@ class Secrets(BaseModel):
         """İstenen anahtarlardan boş olanların ENV adlarını döner."""
         env_names = {
             "anthropic": "ANTHROPIC_API_KEY",
+            "openai": "GEMINI_API_KEY / OPENAI_API_KEY",
             "deepgram": "DEEPGRAM_API_KEY",
             "elevenlabs": "ELEVENLABS_API_KEY",
         }
@@ -244,6 +333,9 @@ def _load_secrets() -> Secrets:
 
     return Secrets(
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
+        openai_api_key=(
+            os.getenv("OPENAI_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")
+        ),
         deepgram_api_key=os.getenv("DEEPGRAM_API_KEY", ""),
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
     )
@@ -265,8 +357,13 @@ def _load_allowlist() -> Allowlist:
 @lru_cache(maxsize=1)
 def load_config() -> Config:
     raw = _load_toml(CONFIG_DIR / "jarvis.toml")
-    return Config(
+    cfg = Config(
         **raw,
         allowlist=_load_allowlist(),
         secrets=_load_secrets(),
     )
+    # _load_secrets() secrets.env'i ortama yüklediği için bu değişken hem
+    # ortamdan hem secrets.env'den gelebilir; ikisi de TOML'u ezer.
+    if env_base := os.getenv("ANTHROPIC_BASE_URL", "").strip():
+        cfg.brain = BrainCfg(**{**cfg.brain.model_dump(), "base_url": env_base})
+    return cfg

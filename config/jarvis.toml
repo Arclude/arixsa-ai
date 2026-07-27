@@ -10,7 +10,13 @@ frame_ms = 80              # yakalama çerçevesi (openWakeWord 1280 örnek = 80
 
 [wake]
 model = "hey_jarvis"       # openWakeWord hazır modeli — eğitim gerekmez
-threshold = 0.5            # yükselt = daha az yanlış tetikleme
+# 0.30: "Jarvis" tek başına da tetiklesin diye düşürüldü. Ölçüm (K-020):
+#   "Hey Jarvis" 0.976 | "Jarvis" 0.393 | sıradan Türkçe konuşma 0.000
+# DİKKAT: "Jarvis"ten sonra kısa duraklama gerekir — tek nefeste
+# "Jarvis saat kaç" skoru 0.003'e düşüyor ve tetiklemiyor.
+threshold = 0.30           # yükselt = daha az yanlış tetikleme
+# Cevap sonrası uyandırma kelimesi istemeden komut kabul edilen süre (0 = kapalı)
+followup_s = 8.0
 cooldown_s = 2.0           # tetikleme sonrası yeniden tetiklenmeme süresi
 # "onnx" zorunlu: tflite-runtime 2.14 NumPy 1.x'e karşı derlenmiş ve
 # NumPy 2.x ile çöküyor (_ARRAY_API not found). Bkz. docs/kararlar.md K-007
@@ -24,30 +30,60 @@ prespeech_ms = 300         # tetiklemeden önceki sesi de gönder (ilk hece kaç
 max_utterance_s = 20       # güvenlik tavanı
 
 [stt]
-provider = "deepgram"
-model = "nova-3"
+# "deepgram" = bulut (API anahtarı). "yerel" = faster-whisper, çevrimdışı.
+provider = "yerel"
+model = "nova-3"                 # yalnızca provider="deepgram"
+# --- yalnızca provider="yerel" --- (ölçüm: docs/kararlar.md K-018)
+yerel_model = "small"            # base gerçek mikrofonda saçmalıyor ("Avadurumu")
+yerel_cihaz = "cpu"              # "cuda" için libcublas+cuDNN gerekir
+yerel_hesap_tipi = "int8"
+yerel_is_parcacigi = 6
+yerel_beam = 5                   # gerçek mikrofonda doğruluk için gerekli
+yerel_vad_filtre = true          # sessizliği kırpar: hem daha doğru hem 4x hızlı
 language = "tr"
 # Deepgram keyterm prompting: yanlış duyulan özel adları buraya ekle
 keyterms = ["Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
 
 [tts]
-provider = "elevenlabs"
+# "elevenlabs" = bulut (API anahtarı). "piper" = yerel, çevrimdışı.
+provider = "piper"
 model = "eleven_flash_v2_5"      # ~75ms, Türkçe destekli
 voice_id = ""                    # ZORUNLU: elevenlabs.io'dan Türkçe bir ses seç
 output_format = "pcm_16000"      # PCM = mp3 çözücü gerekmez
 speak_first_sentence_early = true  # ilk cümle tamamlanınca seslendirmeye başla
 cache_enabled = true             # sık cevaplar diske yazılır (maliyet $0)
+# --- yalnızca provider="piper" ---
+piper_voice = "tr_TR-dfki-medium"          # Türkçe için mevcut tek Piper sesi
+piper_data_dir = "~/.local/share/jarvis/piper"
 
 [brain]
-model = "claude-opus-5"
+# "anthropic" = api.anthropic.com. "openai" = /v1/chat/completions konuşan
+# her sağlayıcı (Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama).
+provider = "openai"
+model = "gemini-3.1-flash-lite"
+# provider="openai" iken ZORUNLU: sağlayıcının /v1 kök adresi.
+# Gemini      : https://generativelanguage.googleapis.com/v1beta/openai
+# OpenRouter  : https://openrouter.ai/api/v1
+# yerel Ollama: http://localhost:11434/v1
+# Boş + provider="anthropic" = api.anthropic.com.
+# ANTHROPIC_BASE_URL ortam değişkeni bu satırı ezer.
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+# --- yalnızca provider="anthropic" ---
 # Sesli asistanda gecikme kritik: effort=low + adaptive thinking.
 # DİKKAT: thinking KAPATILMAZ — Opus 5'te thinking kapalıyken araç çağrıları
 # düz metin olarak yazılıp sessizce çalışmayabiliyor.
 effort = "low"
+prompt_cache = true
+
+# --- yalnızca provider="openai" ---
+# Sağlayıcının düşünme adımı. Düşünme = doğrudan gecikme: gemini-3.1-flash-lite
+# "none" ile 0.63-0.71 sn, açıkken 2.5-4.3 sn ölçüldü (docs/kararlar.md K-017).
+# Boş string = parametreyi hiç gönderme (kabul etmeyen sağlayıcılar için).
+reasoning_effort = "none"
+
 max_tokens = 2048
 max_tool_iterations = 8
-prompt_cache = true
-# Daha ucuz/hızlı alternatif: "claude-sonnet-5"
 
 [router]
 # Hızlı yol: katalogdaki komutlar LLM'e hiç gitmez (~50ms, $0).

@@ -14,6 +14,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import numpy as np
 
@@ -21,7 +22,7 @@ from .audio.capture import AudioCapture
 from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
 from .audio.wake import WakeWordDetector
-from .brain.agent import Brain, BrainError
+from .brain import BrainError, beyin_olustur
 from .brain.router import Router
 from .config import Config
 from .logging_setup import TurnTimer, stage
@@ -29,12 +30,12 @@ from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
 from .security.confirm import KDialogOnaylayici
 from .security.policy import Politika, politika_ayarla
-from .stt.deepgram import DeepgramStream
+from .stt import stt_akisi, stt_hazirla
 
 # Bu importlar araçları kayıt defterine yazar — kaldırma.
-from .tools import desktop, files, notes, shell  # noqa: F401
+from .tools import desktop, files, notes, shell, web  # noqa: F401
 from .tools.registry import araclari_al, ozet
-from .tts.elevenlabs import ElevenLabsTTS, TtsError
+from .tts import TtsError, tts_olustur
 
 log = logging.getLogger("jarvis.app")
 
@@ -54,8 +55,10 @@ class Jarvis:
         self._cfg = cfg
         self._olaylar = olaylar or OlayVeriyolu()
         self._asama = Asama.BEKLIYOR
-        self._tts: ElevenLabsTTS | None = None
-        self._brain: Brain | None = None
+        # Tip Any: provider'a göre ElevenLabsTTS veya PiperTTS — aynı arayüz.
+        self._tts: Any | None = None
+        # Tip Any: provider'a göre Brain veya OpenAIUyumluBrain — aynı arayüz.
+        self._brain: Any | None = None
         self._router: Router | None = None
         self._hatirlatici: HatirlaticiServisi | None = None
 
@@ -66,6 +69,8 @@ class Jarvis:
         self._manuel_tetik = asyncio.Event()   # "Bas-konuş" düğmesi
         self._dinleme_acik = True              # uyandırma kelimesi dinleniyor mu
         self._dur = asyncio.Event()            # düzgün kapanma
+        # Cevap sonrası "uyandırma kelimesiz komut" penceresinin bitiş anı.
+        self._devam_bitis = 0.0
 
     # ----------------------------------------------------------------- #
     # Durum / olay yayını
@@ -101,20 +106,18 @@ class Jarvis:
         politika_ayarla(Politika(onaylayici))
 
         try:
-            self._tts = ElevenLabsTTS(self._cfg.tts, self._cfg.secrets.elevenlabs_api_key)
-        except ValueError:
+            self._tts = tts_olustur(self._cfg)
+        except ValueError as exc:
             if not sadece_metin:
                 raise
-            log.warning("TTS yapılandırılmamış — metin modunda seslendirme kapalı")
+            log.warning("TTS yapılandırılmamış (%s) — metin modunda seslendirme kapalı", exc)
 
         try:
-            self._brain = Brain(self._cfg, araclari_al())
-        except ValueError:
+            self._brain = beyin_olustur(self._cfg, araclari_al())
+        except ValueError as exc:
             if not sadece_metin:
                 raise
-            log.warning(
-                "ANTHROPIC_API_KEY yok — yalnızca hızlı yol komutları çalışacak"
-            )
+            log.warning("Beyin kurulamadı (%s) — yalnızca hızlı yol komutları çalışacak", exc)
 
         # Router araç kayıt defterini okur → araçlar kaydedildikten SONRA kurulmalı.
         self._router = Router(self._cfg)
@@ -186,7 +189,7 @@ class Jarvis:
 
             player: StreamPlayer | None = None
             konus: Konusucu | None = None
-            if self._tts is not None and self._cfg.tts.voice_id:
+            if self._tts is not None:
                 player = StreamPlayer(
                     self._cfg.tts.sample_rate, self._cfg.audio.output_device
                 )
@@ -239,7 +242,10 @@ class Jarvis:
         """Sesli modun çalışması için eksik olanlar. Boşsa ses döngüsü açılabilir."""
         s = self._cfg.secrets
         eksik = []
-        if not s.anthropic_api_key:
+        if self._cfg.brain.provider == "openai":
+            if not s.openai_api_key:
+                eksik.append("GEMINI_API_KEY / OPENAI_API_KEY")
+        elif not s.anthropic_api_key:
             eksik.append("ANTHROPIC_API_KEY")
         if not s.deepgram_api_key:
             eksik.append("DEEPGRAM_API_KEY")
@@ -332,7 +338,8 @@ class Jarvis:
 
         if self._brain is None:
             raise BrainError(
-                "Bu komut hızlı yolda yok, Claude gerekiyor — ama ANTHROPIC_API_KEY tanımlı değil."
+                "Bu komut hızlı yolda yok, dil modeli gerekiyor — ama beyin kurulamadı. "
+                "API anahtarını kontrol et: jarvis --check"
             )
 
         with stage("beyin+tts") as s:
@@ -364,7 +371,7 @@ class Jarvis:
             print("\n[Claude]")
         print(f"JARVIS: {cevap.metin}\n")
 
-        if self._tts is not None and self._cfg.tts.voice_id:
+        if self._tts is not None:
             try:
                 await self._seslendir(cevap.metin)
             except TtsError as exc:
@@ -375,9 +382,16 @@ class Jarvis:
     # Ses döngüsü
     # ----------------------------------------------------------------- #
 
+    def _devam_penceresinde(self) -> bool:
+        """Cevaptan sonra uyandırma kelimesi istemeden komut kabul edilir mi?"""
+        return self._dinleme_acik and time.monotonic() < self._devam_bitis
+
     async def _ses_dongusu(self) -> int:
         wake = WakeWordDetector(self._cfg.wake)
         endpointer = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
+        # Devam penceresinde konuşma başlangıcını yakalayan ayrı dedektör;
+        # turun kendi endpointer'ıyla durumu karışmasın.
+        devam_vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
 
         # Gömme modeli ~1s sürüyor; arka planda ısıtılır ki ilk komut beklemesin.
         isitma = asyncio.create_task(self._arka_plan_isitma())
@@ -402,6 +416,11 @@ class Jarvis:
                     self._manuel_tetik.clear()
                     if self._dur.is_set():
                         break
+                elif self._devam_penceresinde() and devam_vad.konusma_basladi(frame):
+                    # Cevaptan sonraki kısa pencere: uyandırma kelimesi
+                    # tekrarlanmasın diye konuşma başlaması tetikleme sayılır.
+                    log.info("Devam penceresi — uyandırma kelimesi beklenmedi")
+                    self._devam_bitis = 0.0
                 elif not self._dinleme_acik or not wake.triggered(frame):
                     continue
 
@@ -417,7 +436,14 @@ class Jarvis:
                     self._asamaya_gec(Asama.BEKLIYOR)
                     wake.reset()
                     endpointer.reset()
+                    devam_vad.reset()
                     mic.resume()
+                    # Pencere seslendirme BİTTİKTEN sonra açılır; yoksa
+                    # JARVIS kendi sesini komut sanabilir.
+                    if self._cfg.wake.followup_s > 0:
+                        self._devam_bitis = (
+                            time.monotonic() + self._cfg.wake.followup_s
+                        )
                     if self._router is not None:
                         log.info("Tekrar dinleniyor. (%s)", self._router.istatistik_ozeti())
                     else:
@@ -428,11 +454,15 @@ class Jarvis:
         return 0
 
     async def _arka_plan_isitma(self) -> None:
-        """Yönlendirici modelini ve sık kullanılan TTS cevaplarını önceden hazırla."""
+        """Yönlendirici, STT ve TTS modellerini ilk komut gelmeden hazırla."""
         try:
             if self._router is not None:
                 with stage("router-ısıtma"):
                     await self._router.isin()
+            # Yerel whisper ilk kullanımda indirilip yükleniyor; ısıtılmazsa
+            # bu süre ilk komutun üstüne biniyor.
+            with stage("stt-ısıtma"):
+                await asyncio.to_thread(stt_hazirla, self._cfg)
             await self._tts_onbellegi_isit()
         except asyncio.CancelledError:
             raise
@@ -457,6 +487,10 @@ class Jarvis:
         uretilen = 0
         for metin in sik_cevaplar:
             yol = self._tts._onbellek_yolu(metin)  # noqa: SLF001
+            if yol is None:
+                # Piper'da önbellek yok: üretim zaten diskten okumak kadar hızlı.
+                log.debug("TTS önbelleği bu sağlayıcıda kullanılmıyor")
+                return
             if yol.is_file():
                 continue
             try:
@@ -549,9 +583,7 @@ class Jarvis:
         """Kullanıcı konuşurken sesi Deepgram'e akıtır, sustuğunda metni döner."""
         endpointer.reset()
 
-        async with DeepgramStream(
-            self._cfg.stt, self._cfg.audio, self._cfg.secrets.deepgram_api_key
-        ) as dg:
+        async with stt_akisi(self._cfg) as dg:
             # Uyandırma kelimesinden hemen sonraki ses — komutun ilk hecesi
             # burada olabilir.
             preroll = mic.preroll()

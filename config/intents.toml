@@ -113,6 +113,34 @@ phrases = [
     "kaldığı yerden devam", "oynat",
 ]
 
+# Spotify'a özel: aynı anda birden çok MPRIS oynatıcısı açıkken (tarayıcı,
+# Spotify) playerctl kendi seçtiğini kontrol ediyor ve "Spotify'da müziği
+# başlat" tarayıcıdaki videoyu oynatıyordu. Bu niyetler oynatıcıyı sabitler.
+[[intent]]
+name = "spotify_oynat"
+tool = "medya_kontrol"
+args = { islem = "oynat", oynatici = "spotify" }
+phrases = [
+    "spotifyda müziği başlat", "spotify'da müzik çal", "spotify'ı devam ettir",
+    "spotifyda çalmaya devam et", "spotify müziği başlat",
+]
+
+[[intent]]
+name = "spotify_durdur"
+tool = "medya_kontrol"
+args = { islem = "duraklat", oynatici = "spotify" }
+phrases = [
+    "spotifyı duraklat", "spotify'da müziği durdur", "spotify müziği kapat",
+]
+
+[[intent]]
+name = "spotify_ne_caliyor"
+tool = "medya_kontrol"
+args = { islem = "ne_caliyor", oynatici = "spotify" }
+phrases = [
+    "spotifyda ne çalıyor", "spotify'da hangi şarkı var", "spotify ne çalıyor",
+]
+
 [[intent]]
 name = "medya_sonraki"
 tool = "medya_kontrol"

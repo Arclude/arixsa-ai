@@ -166,18 +166,51 @@ async def _ses_durumu() -> str:
 # --------------------------------------------------------------------------- #
 
 
+async def _oynatici_sec(istenen: str) -> list[str] | str:
+    """İstenen oynatıcı için playerctl ön ekini (`-p ad`) döner.
+
+    Neden gerekli: aynı anda birden çok MPRIS oynatıcısı açık olabiliyor
+    (ölçülen durum: brave, plasma-browser-integration, spotify). Ön ek
+    verilmezse playerctl kendi seçtiğini kontrol ediyor ve "Spotify'da müziği
+    başlat" tarayıcıdaki videoyu oynatıyordu.
+
+    Ad birebir tutmayabilir (`brave.instance3707`), bu yüzden ön ek eşleşmesi.
+    Hata durumunda kullanıcıya gösterilecek metni döner.
+    """
+    istenen = istenen.strip().lower()
+    if not istenen:
+        return []
+
+    kod, out, _ = await calistir(["playerctl", "-l"])
+    if kod != 0 or not out:
+        return "Açık bir medya oynatıcı bulamadım."
+
+    adlar = [s.strip() for s in out.splitlines() if s.strip()]
+    for ad in adlar:
+        if ad.lower().startswith(istenen) or istenen in ad.lower():
+            return ["-p", ad]
+    return f"{istenen} açık değil. Açık oynatıcılar: {', '.join(adlar)}."
+
+
 @jarvis_tool(
     risk=Risk.DUSUK,
     ornekler=["müziği durdur", "devam ettir", "sonraki şarkı", "ne çalıyor"],
 )
-async def medya_kontrol(islem: str) -> str:
+async def medya_kontrol(islem: str, oynatici: str = "") -> str:
     """Çalan medyayı kontrol eder (Spotify, tarayıcı, VLC — MPRIS uyumlu her şey).
 
     Args:
         islem: "oynat", "duraklat", "değiştir", "sonraki", "önceki" veya "ne_caliyor".
+        oynatici: Hangi uygulama, örneğin "spotify". Boşsa sistemin seçtiği
+            oynatıcı kullanılır.
     """
     if not var_mi("playerctl"):
         return "Medya kontrolü yapılamıyor: playerctl kurulu değil (pacman -S playerctl)."
+
+    hedef = await _oynatici_sec(oynatici)
+    if isinstance(hedef, str):
+        return hedef  # hata mesajı
+    on_ek = hedef
 
     islem = islem.strip().lower()
     eslem = {
@@ -194,7 +227,7 @@ async def medya_kontrol(islem: str) -> str:
 
     if islem in ("ne_caliyor", "ne_çalıyor", "durum"):
         kod, out, _ = await calistir(
-            ["playerctl", "metadata", "--format", "{{artist}} — {{title}}"]
+            ["playerctl", *on_ek, "metadata", "--format", "{{artist}} — {{title}}"]
         )
         if kod != 0 or not out:
             return "Şu anda çalan bir şey yok."
@@ -204,7 +237,7 @@ async def medya_kontrol(islem: str) -> str:
     if komut is None:
         return f"Bilinmeyen medya işlemi: {islem}"
 
-    kod, _, err = await calistir(["playerctl", komut])
+    kod, _, err = await calistir(["playerctl", *on_ek, komut])
     if kod != 0:
         return "Çalan bir medya oynatıcı bulunamadı."
 
