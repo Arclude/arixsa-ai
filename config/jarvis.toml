@@ -3,8 +3,14 @@
 
 [audio]
 # Boş string = PipeWire varsayılan cihazı. `wpctl status` ile isim görebilirsin.
-input_device = ""
-output_device = ""
+# Barge-in için ikisi de "pulse" olmalı + aşağıdaki yankısız düğümler.
+input_device = "pulse"
+output_device = "pulse"
+# Akustik yankı bastırma düğümleri (kurulum: docs/ses-yankisi.md).
+# Boş bırakılırsa sistemin varsayılan cihazları kullanılır ve barge-in
+# güvenilmez olur — JARVIS kendi sesini duyup kendini keser.
+pulse_source = "jarvis-echo-cancel-source"
+pulse_sink = "jarvis-echo-cancel-sink"
 sample_rate = 16000        # openWakeWord ve Deepgram 16kHz bekler
 frame_ms = 80              # yakalama çerçevesi (openWakeWord 1280 örnek = 80ms sever)
 
@@ -25,18 +31,26 @@ beep_on_wake = true
 
 [vad]
 threshold = 0.5
-silence_ms = 700           # bu kadar sessizlik = konuşma bitti
+# Bu kadar sessizlik = konuşma bitti. Doğrudan gecikme: burada beklenen her ms
+# cevaba biniyor. Üretimdeki sesli ajanlar 500-800ms bandında çalışıyor.
+# 80ms çerçevede sayıldığı için gerçek eşik bir üst katına yuvarlanır (500→560).
+silence_ms = 500
 prespeech_ms = 300         # tetiklemeden önceki sesi de gönder (ilk hece kaçmasın)
 max_utterance_s = 20       # güvenlik tavanı
+# Cevabın ortasında konuşunca JARVIS susar. AEC kurulu olmadan açma!
+barge_in = true
+barge_in_cerceve = 4       # 4 × 80ms = 320ms konuşma → kes
 
 [stt]
 # "deepgram" = bulut (API anahtarı). "yerel" = faster-whisper, çevrimdışı.
 provider = "yerel"
 model = "nova-3"                 # yalnızca provider="deepgram"
-# --- yalnızca provider="yerel" --- (ölçüm: docs/kararlar.md K-018)
-yerel_model = "small"            # base gerçek mikrofonda saçmalıyor ("Avadurumu")
-yerel_cihaz = "cpu"              # "cuda" için libcublas+cuDNN gerekir
-yerel_hesap_tipi = "int8"
+# --- yalnızca provider="yerel" --- (ölçüm: docs/kararlar.md K-018, K-024)
+# GPU'suz makinede: yerel_model="small", yerel_cihaz="cpu", hesap="int8".
+# CUDA yoksa kod uyarıp CPU'ya düşer ama turbo CPU'da çok yavaş kalır.
+yerel_model = "large-v3-turbo"   # gürültüde tam doğru; small hece düşürüyor
+yerel_cihaz = "cuda"             # `uv sync --extra gpu` cuDNN/cuBLAS'ı venv'e kurar
+yerel_hesap_tipi = "float16"     # CPU'da çalışmaz — cuda dışında int8 kullan
 yerel_is_parcacigi = 6
 yerel_beam = 5                   # gerçek mikrofonda doğruluk için gerekli
 yerel_vad_filtre = true          # sessizliği kırpar: hem daha doğru hem 4x hızlı

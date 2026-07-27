@@ -76,6 +76,51 @@ def test_turn_timer_asamalari_fark_olarak_verir() -> None:
     assert z.asamalar() == [("uyandı", 100.0), ("stt", 800.0), ("beyin", 600.0)]
 
 
+def test_mark_at_isaretleri_sirali_tutar() -> None:
+    """İlk ses oynatıcı iş parçacığında damgalanıp sonradan ekleniyor.
+
+    Sona eklenirse `asamalar()` negatif süre üretir — sıralı yerleştirilmeli.
+    """
+    z = TurnTimer()
+    t0 = z._t0  # noqa: SLF001
+    z.mark_at("uyandı", t0 + 0.1)
+    z.mark_at("beyin", t0 + 1.5)
+    z.mark_at("çalma", t0 + 4.0)
+    z.mark_at("ilk-ses", t0 + 0.9)  # geçmişte kalmış an
+
+    assert [ad for ad, _ in z._isaretler] == [  # noqa: SLF001
+        "uyandı", "ilk-ses", "beyin", "çalma",
+    ]
+    assert all(sure >= 0 for _, sure in z.asamalar())
+
+
+def test_ilk_ses_bulunur_ve_butce_ona_uygulanir(caplog) -> None:
+    """Bütçe cevabın çalma süresini değil, ilk sese kadar geçeni ölçmeli."""
+    import logging
+
+    z = TurnTimer()
+    z._isaretler = [  # noqa: SLF001
+        ("uyandı", 100.0), ("ilk-ses", 900.0), ("çalma", 5000.0),
+    ]
+    assert z.ilk_ses_ms() == 900.0
+
+    with caplog.at_level(logging.INFO, logger="jarvis.timing"):
+        z.summary(budget_ms=2000.0)
+    # 5000ms tur, 900ms ilk ses → bütçe TUTMALI
+    assert "✓" in caplog.text and "BÜTÇE AŞILDI" not in caplog.text
+
+
+def test_ses_cikmayan_tur_butceye_takilmaz(caplog) -> None:
+    import logging
+
+    z = TurnTimer()
+    z._isaretler = [("uyandı", 100.0), ("stt", 3000.0)]  # noqa: SLF001
+    assert z.ilk_ses_ms() is None
+    with caplog.at_level(logging.INFO, logger="jarvis.timing"):
+        z.summary(budget_ms=2000.0)
+    assert "ses çıkmadı" in caplog.text
+
+
 def test_cevap_toplam_ms_asamalardan_hesaplanir() -> None:
     c = Cevap("x", Kaynak.CLAUDE, asamalar=[("stt", 700.0), ("beyin", 900.0)])
     assert c.toplam_ms == 1600.0

@@ -62,6 +62,87 @@ def test_bilinmeyen_saglayici_reddedilir():
         TtsCfg(provider="google")
 
 
+def test_bilinmeyen_cihaz_reddedilir():
+    with pytest.raises(ValueError, match="yerel_cihaz"):
+        SttCfg(yerel_cihaz="gpu")  # doğrusu "cuda"
+
+
+def test_cpu_ile_float16_reddedilir():
+    """ctranslate2 sessizce int8'e düşürüyor; kullanıcı beklediği hızı alamıyor."""
+    with pytest.raises(ValueError, match="yerel_hesap_tipi"):
+        SttCfg(yerel_cihaz="cpu", yerel_hesap_tipi="float16")
+
+
+def test_cuda_ile_float16_kabul_edilir():
+    cfg = SttCfg(yerel_cihaz="cuda", yerel_hesap_tipi="float16")
+    assert cfg.yerel_cihaz == "cuda"
+
+
+# --------------------------------------------------------------------------- #
+# Model önbelleği ve GPU'ya düşme
+# --------------------------------------------------------------------------- #
+
+
+class SahteWhisper:
+    """WhisperModel yerine geçer; hangi parametrelerle kurulduğunu saklar."""
+
+    kurulanlar: list[tuple] = []
+
+    def __init__(self, model, device, compute_type, cpu_threads=0, **_kw):
+        SahteWhisper.kurulanlar.append((model, device, compute_type))
+
+
+@pytest.fixture
+def sahte_whisper(monkeypatch):
+    import faster_whisper
+
+    from jarvis.stt.yerel import YerelModel
+
+    SahteWhisper.kurulanlar = []
+    monkeypatch.setattr(faster_whisper, "WhisperModel", SahteWhisper)
+    YerelModel.sifirla()
+    yield SahteWhisper
+    YerelModel.sifirla()
+
+
+def test_cihaz_degisince_model_yeniden_yuklenir(sahte_whisper, monkeypatch):
+    """Önbellek yalnızca model adına bakarsa ölçüm eski modeli ölçer."""
+    from jarvis.stt import yerel
+    from jarvis.stt.yerel import YerelModel
+
+    monkeypatch.setattr(yerel, "cuda_hazir", lambda: True)
+
+    YerelModel.hazirla(SttCfg(yerel_model="small", yerel_cihaz="cpu",
+                              yerel_hesap_tipi="int8"))
+    YerelModel.hazirla(SttCfg(yerel_model="small", yerel_cihaz="cuda",
+                              yerel_hesap_tipi="float16"))
+    # Aynı üçlü tekrar istenince yeniden yüklenmemeli
+    YerelModel.hazirla(SttCfg(yerel_model="small", yerel_cihaz="cuda",
+                              yerel_hesap_tipi="float16"))
+
+    assert sahte_whisper.kurulanlar == [
+        ("small", "cpu", "int8"),
+        ("small", "cuda", "float16"),
+    ]
+
+
+def test_cuda_yoksa_cpuya_duser_ve_uyarir(sahte_whisper, monkeypatch, caplog):
+    """Sessiz düşüş yasak — K-019'un dersi."""
+    import logging
+
+    from jarvis.stt import yerel
+    from jarvis.stt.yerel import YerelModel
+
+    monkeypatch.setattr(yerel, "cuda_hazir", lambda: False)
+
+    with caplog.at_level(logging.WARNING, logger="jarvis.stt"):
+        YerelModel.hazirla(SttCfg(yerel_model="large-v3-turbo", yerel_cihaz="cuda",
+                                  yerel_hesap_tipi="float16"))
+
+    assert sahte_whisper.kurulanlar == [("large-v3-turbo", "cpu", "int8")]
+    assert "CUDA" in caplog.text
+
+
 # --------------------------------------------------------------------------- #
 # Fabrikalar
 # --------------------------------------------------------------------------- #
@@ -80,10 +161,115 @@ def test_stt_fabrikasi_deepgrami_secer():
     assert isinstance(stt_akisi(cfg), DeepgramStream)
 
 
+def test_yerel_kurulumda_sesli_mod_acik():
+    """Yerel arka uçlar bulut anahtarı istemez.
+
+    Arayüz sesli modu bu listeye göre açıyor. Sağlayıcıya bakmadan
+    Deepgram/ElevenLabs sorulduğunda tam yerel kurulumda pencere sessizce
+    yalnızca-metin moduna düşüyordu.
+    """
+    from jarvis.app import Jarvis
+
+    cfg = Config(stt=SttCfg(provider="yerel"), tts=TtsCfg(provider="piper"))
+    cfg.secrets.anthropic_api_key = "anahtar"
+    cfg.secrets.deepgram_api_key = ""
+    cfg.secrets.elevenlabs_api_key = ""
+    assert Jarvis(cfg).eksik_gereksinimler() == []
+
+
+def test_bulut_kurulumda_eksik_anahtarlar_bildirilir():
+    """Bulut seçiliyse anahtar ve voice_id hâlâ şart."""
+    from jarvis.app import Jarvis
+
+    cfg = Config(stt=SttCfg(provider="deepgram"), tts=TtsCfg(provider="elevenlabs"))
+    cfg.secrets.anthropic_api_key = "anahtar"
+    cfg.secrets.deepgram_api_key = ""
+    cfg.secrets.elevenlabs_api_key = ""
+    eksik = Jarvis(cfg).eksik_gereksinimler()
+    assert eksik == ["DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY", "[tts] voice_id"]
+
+
 def test_tts_fabrikasi_eksik_piper_modelini_bildirir(tmp_path):
     cfg = Config(tts=TtsCfg(provider="piper", piper_data_dir=str(tmp_path)))
     with pytest.raises(ValueError, match="download_voices"):
         tts_olustur(cfg)
+
+
+# --------------------------------------------------------------------------- #
+# Seslendirme kuyruğu — sentez LLM akışını bloklamamalı
+# --------------------------------------------------------------------------- #
+
+
+class SahteTTS:
+    """`speak` çağrısı `gecikme` kadar sürer; sırayı kaydeder."""
+
+    def __init__(self, gecikme: float = 0.05, patla: bool = False) -> None:
+        self.gecikme = gecikme
+        self.patla = patla
+        self.sira: list[str] = []
+
+    async def speak(self, metin: str, player) -> None:  # noqa: ANN001
+        import asyncio as _a
+
+        await _a.sleep(self.gecikme)
+        if self.patla:
+            from jarvis.tts import TtsError
+
+            raise TtsError("sentezlenemedi")
+        self.sira.append(metin)
+
+
+async def test_kuyruk_sentezi_beklemeden_kabul_eder():
+    """`ekle` sentezi beklerse modelin token okuması duruyor."""
+    import time as _t
+
+    from jarvis.tts.kuyruk import SeslendirmeKuyrugu
+
+    tts = SahteTTS(gecikme=0.05)
+    kuyruk = SeslendirmeKuyrugu(tts, player=None)
+
+    t0 = _t.perf_counter()
+    for cumle in ("bir", "iki", "üç"):
+        await kuyruk.ekle(cumle)
+    ekleme_ms = (_t.perf_counter() - t0) * 1000
+
+    # 3 × 50ms sentez beklenseydi ~150ms olurdu.
+    assert ekleme_ms < 40, f"ekle() sentezi bekliyor: {ekleme_ms:.0f}ms"
+
+    await kuyruk.bitir()
+    assert tts.sira == ["bir", "iki", "üç"]  # sıra korunur
+
+
+async def test_kuyruk_hatasi_bitirde_yukselir():
+    """Sentez hatası kaybolmamalı — turun except'ine ulaşmalı."""
+    from jarvis.tts import TtsError
+    from jarvis.tts.kuyruk import SeslendirmeKuyrugu
+
+    kuyruk = SeslendirmeKuyrugu(SahteTTS(gecikme=0, patla=True), player=None)
+    await kuyruk.ekle("bir")
+    with pytest.raises(TtsError):
+        await kuyruk.bitir()
+
+
+async def test_kuyruk_iptali_bekleyen_cumleleri_atar():
+    from jarvis.tts.kuyruk import SeslendirmeKuyrugu
+
+    tts = SahteTTS(gecikme=0.05)
+    kuyruk = SeslendirmeKuyrugu(tts, player=None)
+    for cumle in ("bir", "iki", "üç"):
+        await kuyruk.ekle(cumle)
+    await kuyruk.iptal()
+    assert len(tts.sira) < 3
+
+
+async def test_bos_cumle_kuyruga_girmez():
+    from jarvis.tts.kuyruk import SeslendirmeKuyrugu
+
+    tts = SahteTTS(gecikme=0)
+    kuyruk = SeslendirmeKuyrugu(tts, player=None)
+    await kuyruk.ekle("   ")
+    await kuyruk.bitir()
+    assert tts.sira == []
 
 
 # --------------------------------------------------------------------------- #

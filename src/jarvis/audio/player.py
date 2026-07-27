@@ -10,6 +10,7 @@ import asyncio
 import logging
 import queue
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
@@ -38,12 +39,19 @@ class StreamPlayer:
         self._bitti = threading.Event()
         self._iptal = threading.Event()
         self._calan_ms = 0.0
+        # İlk parçanın gerçekten ses kartına verildiği an. Turun gecikme
+        # bütçesi buna göre ölçülüyor: metnin hazır olması değil, sesin
+        # duyulmaya başlaması önemli.
+        self._ilk_ses_ts: float | None = None
+        self._ilk_ses = threading.Event()
 
     # ----------------------------------------------------------------- #
 
     def start(self) -> None:
         self._bitti.clear()
         self._iptal.clear()
+        self._ilk_ses.clear()
+        self._ilk_ses_ts = None
         self._thread = threading.Thread(target=self._calistir, name="jarvis-tts-play", daemon=True)
         self._thread.start()
 
@@ -63,6 +71,11 @@ class StreamPlayer:
                     break
                 if self._iptal.is_set():
                     break
+                if self._ilk_ses_ts is None:
+                    # write() öncesinde damgala: akış boş çalıyor, veri
+                    # verildiği an duyulmaya başlıyor.
+                    self._ilk_ses_ts = time.perf_counter()
+                    self._ilk_ses.set()
                 self._stream.write(parca)
                 self._calan_ms += len(parca) / self._sample_rate * 1000
 
@@ -111,6 +124,21 @@ class StreamPlayer:
         await asyncio.get_running_loop().run_in_executor(
             None, self._bitti.wait, timeout
         )
+
+    async def ilk_ses_bekle(self, timeout: float = 60.0) -> float | None:
+        """İlk parça hoparlöre verilene kadar bekler, `perf_counter` anını döner.
+
+        Hiç ses çıkmazsa (iptal, hata, boş cevap) `None` döner.
+        """
+        await asyncio.get_running_loop().run_in_executor(
+            None, self._ilk_ses.wait, timeout
+        )
+        return self._ilk_ses_ts
+
+    @property
+    def ilk_ses_zamani(self) -> float | None:
+        """İlk sesin çıktığı `time.perf_counter()` anı; ses çıkmadıysa None."""
+        return self._ilk_ses_ts
 
     @property
     def played_ms(self) -> float:

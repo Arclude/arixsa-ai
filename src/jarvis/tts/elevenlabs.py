@@ -181,9 +181,11 @@ class SentenceStreamer:
     Bu, algılanan gecikmeyi tipik olarak yarıya indirir.
     """
 
-    def __init__(self, min_karakter: int = 12) -> None:
+    def __init__(self, min_karakter: int = 12, ilk_cumleyi_erken: bool = True) -> None:
         self._tampon = ""
         self._min = min_karakter
+        self._erken = ilk_cumleyi_erken
+        self._ilk_verildi = False
 
     def push(self, parca: str) -> list[str]:
         """Yeni metin parçası ekle, tamamlanmış cümleleri dön."""
@@ -195,12 +197,16 @@ class SentenceStreamer:
         hazir = cumleler[:-1]
         self._tampon = cumleler[-1]
         # Çok kısa ilk parçaları seslendirmek doğal durmuyor ("Tabii." gibi
-        # tek başına kalıyor) — biriktir.
+        # tek başına kalıyor) — biriktir. AMA turun İLK cümlesi istisna:
+        # "Tamam." tek başına 12 karakteri tutmadığı için bir sonraki cümleyi
+        # bekliyordu, yani en hızlı cevaplarda ilk ses en geç çıkıyordu.
         cikti, birikmis = [], ""
         for c in hazir:
             birikmis = f"{birikmis} {c}".strip()
-            if len(birikmis) >= self._min:
+            esik = 0 if (self._erken and not self._ilk_verildi) else self._min
+            if len(birikmis) >= esik:
                 cikti.append(birikmis)
+                self._ilk_verildi = True
                 birikmis = ""
         if birikmis:
             self._tampon = f"{birikmis} {self._tampon}".strip()

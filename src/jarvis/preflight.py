@@ -144,6 +144,9 @@ def _kontrol_ses(cfg: Config) -> list[Sonuc]:
             Sonuc("hata", "Giriş formatı", str(exc)[:70],
                   "config/jarvis.toml → [audio] input_device ayarla")
         )
+
+    if (barge := _barge_in_kontrolu(cfg)) is not None:
+        out.append(barge)
     return out
 
 
@@ -222,6 +225,57 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
     return out
 
 
+def _barge_in_kontrolu(cfg) -> Sonuc | None:
+    """Barge-in açıksa yankı bastırma düğümleri gerçekten var mı?
+
+    Yoksa JARVIS kendi sesini duyup her cevabın ortasında kendini keser —
+    ve sebebi hiçbir yerde yazmaz.
+    """
+    if not cfg.vad.barge_in:
+        return None
+
+    hedef = cfg.audio.pulse_source
+    if not hedef:
+        return Sonuc(
+            "uyarı", "Barge-in", "açık ama yankısız mikrofon seçilmemiş",
+            "config/jarvis.toml → [audio] pulse_source (docs/ses-yankisi.md)",
+        )
+    try:
+        cikti = subprocess.run(
+            ["pactl", "list", "sources", "short"],
+            capture_output=True, text=True, timeout=5, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return Sonuc("uyarı", "Barge-in", "pactl çalıştırılamadı — düğüm doğrulanamadı")
+
+    if hedef in cikti:
+        return Sonuc("ok", "Barge-in", f"açık · {hedef} ({cfg.vad.barge_in_cerceve} çerçeve)")
+    return Sonuc(
+        "hata", "Barge-in", f"'{hedef}' düğümü yok — JARVIS kendini kesecek",
+        "./scripts/setup-echo-cancel.sh   (sonra docs/ses-yankisi.md)",
+    )
+
+
+def _gpu_kontrolu(cfg) -> Sonuc:
+    """GPU istendiyse gerçekten kullanılabiliyor mu?
+
+    Sessizce CPU'ya düşmek en kötüsü: her şey çalışır görünür, sadece 8 kat
+    yavaştır ve sebebi hiçbir yerde yazmaz.
+    """
+    from .stt.yerel import cuda_hazir
+
+    if cfg.stt.yerel_cihaz != "cuda":
+        return Sonuc(
+            "ok", "STT cihazı", f"{cfg.stt.yerel_cihaz} · {cfg.stt.yerel_hesap_tipi}"
+        )
+    if cuda_hazir():
+        return Sonuc("ok", "STT cihazı", f"cuda · {cfg.stt.yerel_hesap_tipi}")
+    return Sonuc(
+        "uyarı", "STT cihazı", "cuda istendi ama kullanılamıyor — CPU'ya düşecek",
+        "uv sync --extra gpu   (ya da [stt] yerel_cihaz='cpu' + yerel_model='small')",
+    )
+
+
 def _yerel_ses_kontrolleri(cfg) -> list[Sonuc]:
     """Yerel STT/TTS için paket ve model dosyası kontrolleri."""
     out: list[Sonuc] = []
@@ -236,6 +290,8 @@ def _yerel_ses_kontrolleri(cfg) -> list[Sonuc]:
                 Sonuc("hata", "Yerel STT", "faster-whisper kurulu değil",
                       "uv sync --extra yerel")
             )
+        else:
+            out.append(_gpu_kontrolu(cfg))
     else:
         out.append(Sonuc("ok", "STT sağlayıcı", f"{cfg.stt.provider} · {cfg.stt.model}"))
 

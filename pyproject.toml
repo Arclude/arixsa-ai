@@ -36,6 +36,13 @@ yerel = [
     "faster-whisper>=1.1",
     "piper-tts>=1.2",
 ]
+# NVIDIA kartında whisper'ı GPU'da koşturur. ctranslate2 CUDA'yı zaten
+# destekliyor ama cuDNN/cuBLAS'ı sistemde arıyor; bu paketler kütüphaneleri
+# venv içine koyar, sisteme hiçbir şey kurulmaz (bkz. stt/yerel.py).
+gpu = [
+    "nvidia-cublas-cu12>=12.3",
+    "nvidia-cudnn-cu12>=9,<10",
+]
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"

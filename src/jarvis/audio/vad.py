@@ -145,19 +145,22 @@ class SpeechEndpointer:
                 )
             return float(np.abs(frame.astype(np.float32)).mean()) > 300.0
 
-    def konusma_basladi(self, frame: np.ndarray) -> bool:
-        """Devam penceresi için konuşma başlangıcı tespiti.
+    def konusma_basladi(self, frame: np.ndarray, ardisik_esik: int = _ARDISIK_ESIK) -> bool:
+        """Devam penceresi ve barge-in için konuşma başlangıcı tespiti.
 
         `update()`'ten ayrı tutulur: burada amaç konuşmanın *bitişini* değil
         *başladığını* yakalamak. Tek çerçeve yetmez — kapı çarpması ya da
         klavye sesi bir çerçevede konuşma gibi görünebiliyor; art arda
-        `_ARDISIK_ESIK` çerçeve istenir (80ms × 3 = 240ms).
+        `ardisik_esik` çerçeve istenir (80ms × 3 = 240ms).
+
+        Barge-in daha yüksek eşik kullanır: orada yanlış tetikleme cümlenin
+        ortasında susmak demek, yani devam penceresindekinden daha rahatsız.
         """
         if self._konusma_var(frame):
             self._ardisik_konusma += 1
         else:
             self._ardisik_konusma = 0
-        return self._ardisik_konusma >= _ARDISIK_ESIK
+        return self._ardisik_konusma >= ardisik_esik
 
     @property
     def konusma_suresi_ms(self) -> int:

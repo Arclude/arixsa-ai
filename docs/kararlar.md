@@ -628,3 +628,130 @@ YouTube videosunu oynatıyordu.
 **Karar:** araca `oynatici` parametresi (playerctl `-p`), ad ön ek eşleşmesiyle
 bulunuyor (`brave` → `brave.instance3707`). Kataloğa üç Spotify niyeti eklendi
 ki bu komutlar hızlı yolda kalsın.
+
+---
+
+## K-023 — Bütçe ilk sese uygulanır, tur sonuna değil
+
+**Bulgu:** `TurnTimer.summary()` toplamı son işaretten alıyordu, o da `çalma`
+idi — yani **cevabın seslendirilme süresi bütçeye dahildi**. Üç cümlelik bir
+cevap 6 saniye çalıyor, 2000 ms bütçe otomatik aşılıyordu. Her tur "✗ BÜTÇE
+AŞILDI" basınca uyarı anlamını yitiriyor ve gerçek gecikme görünmüyordu.
+
+İkinci sorun: `ilk-ses` işareti **metin hazır olduğunda** atılıyordu
+(`app.py`), sesin çıktığı anda değil. Aradaki sentez + kuyruk + ses kartı
+tamponu ölçümün dışında kalıyordu.
+
+**Karar:** iki ayrı sayı raporlanır — `ilk ses` (bütçeye tabi) ve `tur`
+(bilgi). İlk ses artık `StreamPlayer`'ın kendi iş parçacığında, ilk PCM
+parçası `write()`e verilmeden hemen önce damgalanıyor; `TurnTimer.mark_at()`
+bu geçmiş anı **sıralı** yerleştiriyor (sona eklenirse `asamalar()` negatif
+süre üretiyordu).
+
+Ölçemediğin şeyi iyileştiremezsin: sonraki tüm fazlar bu sayıya bakıyor.
+
+---
+
+## K-024 — Uyandırma bipi beklenmez (gecikme + ses tekrarı)
+
+**Bulgu:** `await beep(...)` turun ilk işiydi ve ~210 ms sürüyordu. Görünen
+maliyet buydu; **görünmeyen** maliyet daha kötüydü:
+
+Bip beklenirken mikrofon durmuyor, `AudioCapture` kuyruğu doluyor. Bip bitince
+`_dinle_ve_yaz` önce `mic.preroll()`in son 300 ms'ini STT'ye yolluyor — ki o
+300 ms artık bip dönemi — sonra `mic.frames()` **aynı dönemi kuyruktan tekrar**
+veriyor. Yani whisper'a sesin başı iki kez gidiyordu.
+
+**Karar:** bip beklenmeyen bir göreve alındı (`_arka_plan_baslat`). Dinleme
+turun ilk anında başlıyor; preroll ile kuyruk artık aynı ana denk gelmiyor,
+tekrar ortadan kalkıyor. Bipin hoparlörden mikrofona sızması Faz 4'teki AEC
+ile tamamen bitecek.
+
+---
+
+## K-025 — Sentez LLM akışını bloklamamalı: seslendirme kuyruğu
+
+**Bulgu:** `on_sentence` geri çağrısı SSE okuma döngüsünün **içinde**
+`await` ediliyordu (`openai_uyumlu.py`). Piper bir cümleyi 70-150 ms'de
+üretiyor ve o süre boyunca modelden gelen token'lar okunmuyordu. Cevap
+uzadıkça kayıp büyüyor.
+
+**Karar:** `SeslendirmeKuyrugu` (`tts/kuyruk.py`) — cümleler kuyruğa konur,
+ayrı bir görev sentezleyip oynatıcıya besler. Model yazmaya devam ederken
+sentez paralel ilerler.
+
+**Kritik ayrıntı:** hata artık çağıranın `await`inde değil kuyrukta oluşuyor.
+Saklanıp bir sonraki `ekle()`/`bitir()` çağrısında yükseltiliyor, böylece
+`TtsError` yine turun `except`ine düşüyor — yoksa sessizce kaybolurdu.
+
+Ayrıca `speak_first_sentence_early` bayrağı **hiçbir yerde okunmuyordu** (ölü
+bayrak). Artık gerçek bir davranışa bağlı: turun ilk cümlesi `min_karakter`
+eşiğine takılmaz. "Tamam." 12 karakteri tutmadığı için bir sonraki cümleyi
+bekliyordu — oysa hızlı yolun tipik cevabı tam olarak bu.
+
+---
+
+## K-026 — Whisper GPU'da: 1807 ms → 336 ms ve daha doğru
+
+**Bulgu:** makinede RTX 4050 (6 GB) vardı ve kullanılmıyordu. `ctranslate2`
+CUDA cihazını görüyor ve `float16` destekliyordu; eksik olan tek şey
+cuDNN/cuBLAS'tı.
+
+**Ölçüm** (4.7 sn Türkçe kayıt, beam=5, vad_filtre açık):
+
+| profil | çözümleme | gürültüde (8 dB SNR) |
+|---|---|---|
+| small/cpu/int8 (eski) | 1807 ms | — |
+| small/cuda/float16 | **217 ms** | "hava durum**u** söyler misin" ✗ |
+| medium/cuda/float16 | 352 ms | "hava durum**u** söyler misin" ✗ |
+| **large-v3-turbo/cuda/float16** | **336 ms** | "hava durum**unu** söyler misin" ✓ |
+
+Temiz seste üçü de doğru; ayrım ancak gürültüde çıkıyor. `small` ve `medium`
+hece düşürüyor, turbo düşürmüyor. 120 ms fazla süreye değer.
+
+**Kurulum kararı:** `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` venv içine
+(`--extra gpu`), sisteme hiçbir şey kurulmaz. **`LD_LIBRARY_PATH` işe
+yaramaz** — dinamik yükleyici onu süreç başlangıcında okuyor, `os.environ`
+sonradan değiştirilince `dlopen` görmüyor. PyTorch'un yolu izlendi:
+kütüphaneler tam yolla `ctypes.CDLL(..., RTLD_GLOBAL)` ile önyükleniyor,
+sonraki `dlopen("libcudnn.so.9")` yüklü olanı buluyor
+(`stt/yerel.py: cuda_kutuphanelerini_yukle`).
+
+**İki sessiz tuzak kapatıldı:**
+- Model önbelleği yalnızca model **adına** bakıyordu; cihaz değişince eski
+  model dönüyordu. Anahtar artık (model, cihaz, hesap tipi) üçlüsü.
+- CPU + `float16` istenince ctranslate2 sessizce int8'e düşürüyor. Artık
+  kurulumda `ValueError`; CUDA yoksa da CPU'ya düşerken WARNING basılıyor
+  (K-019'un dersi: sessiz düşüş yasak).
+
+---
+
+## K-027 — Barge-in: mikrofon açık kalır, AEC ön koşuldur
+
+**Karar:** cevap çalarken mikrofon kapatılmıyor; ayrı bir görev konuşma
+başlangıcını izliyor ve yakalayınca sentezi, çalmayı ve gerekirse modelin
+kendisini iptal ediyor (`_once_biten`). Kesme her aşamada geçerli — model
+daha yazarken de, ses çalarken de.
+
+**Neden AEC şart:** hoparlörden çıkan ses mikrofona dönüyor. Yankı
+bastırılmazsa JARVIS kendi sesini "kullanıcı konuşuyor" sanıp **her cevabın
+ortasında kendini keser**. Bu yüzden `[vad] barge_in` varsayılanı `false` ve
+ön uçuş, açıkken düğümün gerçekten var olduğunu doğruluyor.
+
+**Beklenmeyen engel:** PortAudio tekil PipeWire düğümlerini göstermiyor —
+`sd.query_devices()` yalnızca genel `pulse`/`pipewire` aygıtlarını listeliyor,
+yani yankısız kaynağa `[audio] input_device` ile ad vererek bağlanmak mümkün
+değil. Çözüm: PulseAudio istemcisinin okuduğu `PULSE_SOURCE`/`PULSE_SINK`
+ortam değişkenleri (`AudioCfg.pulse_yonlendir()`), ilk akış açılmadan önce
+ayarlanıyor. Bu **yalnızca JARVIS sürecini** etkiliyor; sistemin varsayılan
+cihazları değişmiyor, Spotify vb. eskisi gibi çalışıyor.
+
+**Eşik:** barge-in `barge_in_cerceve` (varsayılan 4 = 320ms) ardışık konuşma
+çerçevesi istiyor, devam penceresinin 3'ünden yüksek. Sebep asimetri: cevabın
+ortasında yanlış kesmek, devam penceresinde bir komutu kaçırmaktan daha
+rahatsız edici.
+
+**Sessiz tuzak:** `AudioCapture.resume()` preroll halkasını temizliyordu.
+Barge-in'de mikrofon hiç duraklatılmadığı için bu, kullanıcının sözü kestiği
+andaki ilk hecesini siliyordu. `resume()` artık duraklatılmamışken hiçbir şey
+yapmıyor.

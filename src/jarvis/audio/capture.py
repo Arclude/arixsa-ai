@@ -149,6 +149,14 @@ class AudioCapture:
         self.drain()
 
     def resume(self) -> None:
+        """Duraklatılmışsa devam ettir.
+
+        Duraklatılmamışken çağrılırsa **hiçbir şey yapmaz**: barge-in'de
+        mikrofon hiç kapanmıyor ve buradaki `clear()` kullanıcının sözünü
+        kestiği andaki ilk heceyi preroll'dan silerdi.
+        """
+        if not self._paused:
+            return
         self._paused = False
         self._preroll.clear()
         self.drain()

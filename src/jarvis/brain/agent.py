@@ -121,7 +121,9 @@ class Brain:
         self._gecmisi_kirp()
 
         mesajlar = list(self._gecmis)
-        cumleci = SentenceStreamer()
+        cumleci = SentenceStreamer(
+            ilk_cumleyi_erken=self._cfg.tts.speak_first_sentence_early
+        )
         tam_metin: list[str] = []
         yeniden = 0
 

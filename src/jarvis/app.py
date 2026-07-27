@@ -11,6 +11,7 @@ Her aşama ayrı ölçülür; bütçe aşılırsa log'da "BÜTÇE AŞILDI" gör�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -25,7 +26,7 @@ from .audio.wake import WakeWordDetector
 from .brain import BrainError, beyin_olustur
 from .brain.router import Router
 from .config import Config
-from .logging_setup import TurnTimer, stage
+from .logging_setup import ILK_SES, TurnTimer, stage
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
 from .security.confirm import KDialogOnaylayici
@@ -36,6 +37,7 @@ from .stt import stt_akisi, stt_hazirla
 from .tools import desktop, files, notes, shell, web  # noqa: F401
 from .tools.registry import araclari_al, ozet
 from .tts import TtsError, tts_olustur
+from .tts.kuyruk import SeslendirmeKuyrugu
 
 log = logging.getLogger("jarvis.app")
 
@@ -48,6 +50,26 @@ Konusucu = Callable[[str], Awaitable[None]]
 
 # Kabul kriteri: uyandırma → ilk ses < 2000ms. Arayüzdeki bütçe çizgisi de bu.
 _BUTCE_MS = 2000.0
+
+
+async def _once_biten(coro: Awaitable[Any], kesildi: asyncio.Event) -> Any | None:
+    """`coro`yu çalıştır; `kesildi` önce olursa iptal edip `None` dön.
+
+    Barge-in her aşamada devreye girebilmeli: kullanıcı model daha yazarken de,
+    cevap çalarken de sözü kesebilir.
+    """
+    gorev = asyncio.ensure_future(coro)
+    kesme = asyncio.ensure_future(kesildi.wait())
+    try:
+        await asyncio.wait({gorev, kesme}, return_when=asyncio.FIRST_COMPLETED)
+        if gorev.done():
+            return gorev.result()
+        gorev.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await gorev
+        return None
+    finally:
+        kesme.cancel()
 
 
 class Jarvis:
@@ -71,10 +93,20 @@ class Jarvis:
         self._dur = asyncio.Event()            # düzgün kapanma
         # Cevap sonrası "uyandırma kelimesiz komut" penceresinin bitiş anı.
         self._devam_bitis = 0.0
+        # Beklenmeyen görevler (bip gibi). Referans tutulmazsa asyncio görevi
+        # çöpe atabiliyor; bitince kendiliğinden düşer.
+        self._arka_gorevler: set[asyncio.Task] = set()
 
     # ----------------------------------------------------------------- #
     # Durum / olay yayını
     # ----------------------------------------------------------------- #
+
+    def _arka_plan_baslat(self, coro) -> asyncio.Task:
+        """Sonucu beklenmeyen bir işi başlat."""
+        gorev = asyncio.create_task(coro)
+        self._arka_gorevler.add(gorev)
+        gorev.add_done_callback(self._arka_gorevler.discard)
+        return gorev
 
     @property
     def asama(self) -> Asama:
@@ -96,6 +128,10 @@ class Jarvis:
         da yönlendirici test edilebilmeli. Sesli modda ikisi de zorunludur —
         TTS yoksa JARVIS'in hiç çıktısı olmaz.
         """
+        # Ses yönlendirmesi ilk iş: bir akış açıldıktan sonra ayarlanırsa
+        # PulseAudio istemcisi eski cihaza bağlanmış olur.
+        self._cfg.audio.pulse_yonlendir()
+
         # Güvenlik politikası ARAÇLARDAN ÖNCE kurulmalı; kurulmazsa araçlar
         # çalışmayı reddeder (kasıtlı).
         onaylayici = KDialogOnaylayici(
@@ -188,17 +224,21 @@ class Jarvis:
             t0 = time.perf_counter()
 
             player: StreamPlayer | None = None
+            seslendirme: SeslendirmeKuyrugu | None = None
             konus: Konusucu | None = None
             if self._tts is not None:
                 player = StreamPlayer(
                     self._cfg.tts.sample_rate, self._cfg.audio.output_device
                 )
                 player.start()
-                konus = self._konusucu_yap(player)
+                seslendirme = self._konusucu_yap(player)
+                konus = seslendirme.ekle
 
             basarili = False
             try:
                 cevap = await self._dusun(metin, on_sentence=konus)
+                if seslendirme is not None:
+                    await seslendirme.bitir()
                 cevap.sure_ms = (time.perf_counter() - t0) * 1000
                 basarili = True
                 self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
@@ -206,6 +246,8 @@ class Jarvis:
             except (BrainError, TtsError) as exc:
                 log.error("%s", exc)
                 self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+                if seslendirme is not None:
+                    await seslendirme.iptal()
             finally:
                 if player is not None:
                     if basarili:
@@ -247,12 +289,15 @@ class Jarvis:
                 eksik.append("GEMINI_API_KEY / OPENAI_API_KEY")
         elif not s.anthropic_api_key:
             eksik.append("ANTHROPIC_API_KEY")
-        if not s.deepgram_api_key:
+        # Yerel arka uçlar anahtar istemez — yalnızca seçilen sağlayıcının
+        # gereksinimi sorulur, yoksa yerel kurulumda sesli mod boşuna kapanır.
+        if self._cfg.stt.provider == "deepgram" and not s.deepgram_api_key:
             eksik.append("DEEPGRAM_API_KEY")
-        if not s.elevenlabs_api_key:
-            eksik.append("ELEVENLABS_API_KEY")
-        if not self._cfg.tts.voice_id:
-            eksik.append("[tts] voice_id")
+        if self._cfg.tts.provider == "elevenlabs":
+            if not s.elevenlabs_api_key:
+                eksik.append("ELEVENLABS_API_KEY")
+            if not self._cfg.tts.voice_id:
+                eksik.append("[tts] voice_id")
         return eksik
 
     async def gui_calistir(self) -> None:
@@ -302,17 +347,19 @@ class Jarvis:
     # Ortak beyin yolu — sesli tur da, arayüzden gelen metin de buradan geçer
     # ----------------------------------------------------------------- #
 
-    def _konusucu_yap(self, player: StreamPlayer) -> Konusucu:
-        """Cümle hazır oldukça seslendiren geri çağrıyı üretir."""
+    def _konusucu_yap(self, player: StreamPlayer) -> SeslendirmeKuyrugu:
+        """Cümle hazır oldukça seslendiren kuyruğu kurar.
 
-        async def konus(cumle: str) -> None:
-            assert self._tts is not None
+        Kuyruk şart: sentez doğrudan `await` edilirse LLM'in akış döngüsü o
+        süre boyunca duruyor (bkz. `tts/kuyruk.py`).
+        """
+        assert self._tts is not None
+
+        def konusmaya_gec() -> None:
             if self._asama is not Asama.KONUSUYOR:
                 self._asamaya_gec(Asama.KONUSUYOR)
-            log.debug("Seslendiriliyor: %r", cumle)
-            await self._tts.speak(cumle, player)
 
-        return konus
+        return SeslendirmeKuyrugu(self._tts, player, konusmaya_gec)
 
     async def _dusun(self, metin: str, on_sentence: Konusucu | None = None) -> Cevap:
         """Yönlendirici → (hızlı yol | Claude).
@@ -489,7 +536,10 @@ class Jarvis:
             yol = self._tts._onbellek_yolu(metin)  # noqa: SLF001
             if yol is None:
                 # Piper'da önbellek yok: üretim zaten diskten okumak kadar hızlı.
-                log.debug("TTS önbelleği bu sağlayıcıda kullanılmıyor")
+                # AMA model yüklemesi ucuz değil (~850ms) ve ısıtılmazsa bu süre
+                # ilk komutun üstüne biniyor. Bir kez sentezleyip at.
+                with stage("tts-ısıtma"):
+                    await self._tts.synthesize(metin)
                 return
             if yol.is_file():
                 continue
@@ -512,7 +562,13 @@ class Jarvis:
         t0 = time.perf_counter()
 
         if self._cfg.wake.beep_on_wake:
-            await beep(self._cfg.audio.sample_rate, self._cfg.audio.output_device)
+            # BEKLENMEZ. İki sebep: (1) bipin ~210ms'i doğrudan turun gecikmesine
+            # biniyordu; (2) daha kötüsü, bip beklenirken mikrofon kuyruğu dolmaya
+            # devam ettiği için o 210ms hem preroll'dan hem kuyruktan geliyor,
+            # yani sesin başı whisper'a İKİ KEZ gidiyordu.
+            self._arka_plan_baslat(
+                beep(self._cfg.audio.sample_rate, self._cfg.audio.output_device)
+            )
         zamanlayici.mark("uyandı")
 
         # --- Dinle + eşzamanlı yazıya dök ------------------------------
@@ -530,22 +586,38 @@ class Jarvis:
         self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
 
         self._asamaya_gec(Asama.DUSUNUYOR)
-        mic.pause()  # TTS'i kendi mikrofonundan duymasın
+        kesildi = asyncio.Event()
+        kesme_gorevi: asyncio.Task | None = None
+        if self._cfg.vad.barge_in:
+            # Mikrofon açık kalır: kullanıcı sözü kesebilsin. Bunun çalışması
+            # AEC'ye bağlı — yoksa JARVIS kendi sesini duyup kendini keser.
+            kesme_gorevi = asyncio.create_task(self._kesme_bekle(mic, kesildi))
+        else:
+            mic.pause()  # TTS'i kendi mikrofonundan duymasın
 
         player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
         player.start()
-        seslendir = self._konusucu_yap(player)
-        ilk_ses = asyncio.Event()
+        seslendirme = self._konusucu_yap(player)
+        ilk_cumle = asyncio.Event()
 
         async def cumle_hazir(cumle: str) -> None:
-            if not ilk_ses.is_set():
-                zamanlayici.mark("ilk-ses")
-                ilk_ses.set()
-            await seslendir(cumle)
+            # "ilk-cümle" = metin hazır; "ilk-ses" = hoparlörden duyuldu.
+            # Aradaki fark sentez + kuyruk + ses kartı tamponu.
+            if not ilk_cumle.is_set():
+                zamanlayici.mark("ilk-cümle")
+                ilk_cumle.set()
+            await seslendirme.ekle(cumle)
 
         basarili = False
         try:
-            cevap = await self._dusun(metin, on_sentence=cumle_hazir)
+            cevap = await _once_biten(
+                self._dusun(metin, on_sentence=cumle_hazir), kesildi
+            )
+            if cevap is None:
+                await self._kesildi_bitir(seslendirme, player)
+                return
+            # Kuyrukta kalan cümleler de seslendirilsin; TtsError burada çıkar.
+            await seslendirme.bitir()
             cevap.sure_ms = (time.perf_counter() - t0) * 1000
             basarili = True
             zamanlayici.mark(
@@ -557,25 +629,54 @@ class Jarvis:
         except BrainError as exc:
             log.error("%s", exc)
             self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+            await seslendirme.iptal()
             player.cancel()
             await self._duyuru_seslendir("Bir sorun oldu, tekrar dener misin?")
             return
         except TtsError as exc:
             log.error("Seslendirme hatası: %s", exc)
             self._olaylar.yayinla(Olay.HATA, metin=f"Seslendirilemedi: {exc}")
+            await seslendirme.iptal()
             player.cancel()
             return
         finally:
             if basarili:
                 player.done_feeding()
+            if kesme_gorevi is not None and not kesildi.is_set():
+                kesme_gorevi.cancel()
 
         with stage("çalma"):
-            await player.wait(timeout=60)
+            if await _once_biten(player.wait(timeout=60), kesildi) is None:
+                # Cevabın ortasında kesildi — sustur, kullanıcıyı dinlemeye dön.
+                player.cancel()
+        # Oynatıcı kendi iş parçacığında damgaladı; bütçenin ölçüldüğü an bu.
+        if (ts := player.ilk_ses_zamani) is not None:
+            zamanlayici.mark_at(ILK_SES, ts)
         zamanlayici.mark("çalma")
         zamanlayici.summary(budget_ms=_BUTCE_MS)
         self._olaylar.yayinla(
             Olay.TUR_OLCUM, asamalar=zamanlayici.asamalar(), butce_ms=_BUTCE_MS
         )
+
+    # ----------------------------------------------------------------- #
+
+    async def _kesme_bekle(self, mic: AudioCapture, kesildi: asyncio.Event) -> None:
+        """Cevap çalarken kullanıcı konuşmaya başlarsa bayrağı kaldırır."""
+        vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
+        esik = self._cfg.vad.barge_in_cerceve
+        async for frame in mic.frames():
+            if vad.konusma_basladi(frame, ardisik_esik=esik):
+                log.info("Sözüm kesildi — susuyorum.")
+                kesildi.set()
+                return
+
+    async def _kesildi_bitir(
+        self, seslendirme: SeslendirmeKuyrugu, player: StreamPlayer
+    ) -> None:
+        """Barge-in temizliği: sentezi ve çalmayı durdur, olayı duyur."""
+        await seslendirme.iptal()
+        player.cancel()
+        self._olaylar.yayinla(Olay.BILGI, metin="Sözüm kesildi.")
 
     # ----------------------------------------------------------------- #
 

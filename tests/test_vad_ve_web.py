@@ -181,3 +181,79 @@ def test_url_parametresi_daraltilir(ham: str, beklenen: str):
     from jarvis.tools.web import _temizle
 
     assert _temizle(ham) == beklenen
+
+
+# --------------------------------------------------------------------------- #
+# Barge-in — cevabın ortasında sözü kesme
+# --------------------------------------------------------------------------- #
+
+
+def test_barge_in_varsayilan_kapali():
+    """AEC kurulmadan açılırsa JARVIS kendi sesiyle kendini keser."""
+    assert VadCfg().barge_in is False
+
+
+def test_barge_in_esigi_devam_penceresinden_yuksek(ep):
+    """Cevabın ortasında yanlış kesmek, devam penceresinde kaçırmaktan kötü."""
+    e = ep()
+    varsayilan = VadCfg().barge_in_cerceve
+    assert varsayilan > 3  # devam penceresinin _ARDISIK_ESIK'i 3
+
+    for _ in range(varsayilan - 1):
+        assert e.konusma_basladi(_cerceve(), ardisik_esik=varsayilan) is False
+    assert e.konusma_basladi(_cerceve(), ardisik_esik=varsayilan) is True
+
+
+async def test_once_biten_kesilmezse_sonucu_dondurur():
+    import asyncio
+
+    from jarvis.app import _once_biten
+
+    async def is_():
+        await asyncio.sleep(0)
+        return "cevap"
+
+    assert await _once_biten(is_(), asyncio.Event()) == "cevap"
+
+
+async def test_once_biten_kesilince_gorevi_iptal_eder():
+    import asyncio
+
+    from jarvis.app import _once_biten
+
+    baslayan = asyncio.Event()
+    tamamlandi = False
+
+    async def uzun_is():
+        nonlocal tamamlandi
+        baslayan.set()
+        await asyncio.sleep(5)
+        tamamlandi = True
+
+    kesildi = asyncio.Event()
+
+    async def kes():
+        await baslayan.wait()
+        kesildi.set()
+
+    kesici = asyncio.create_task(kes())
+    sonuc = await _once_biten(uzun_is(), kesildi)
+    await kesici
+
+    assert sonuc is None
+    assert tamamlandi is False  # iş gerçekten iptal edildi
+
+
+def test_duraklatilmamis_mikrofonun_preroll_u_silinmez():
+    """Barge-in'de mic hiç durmuyor; resume() ilk heceyi silmemeli."""
+    from jarvis.audio.capture import AudioCapture
+
+    mic = AudioCapture(AudioCfg())
+    mic._preroll.append(_cerceve())  # noqa: SLF001
+    mic.resume()
+    assert len(mic._preroll) == 1  # noqa: SLF001
+
+    # Gerçekten duraklatılmışsa temizlik yine yapılır
+    mic.pause()
+    mic.resume()
+    assert len(mic._preroll) == 0  # noqa: SLF001

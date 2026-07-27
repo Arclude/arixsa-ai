@@ -85,10 +85,15 @@ def stage(name: str, logger: logging.Logger | None = None) -> Iterator[dict]:
             log.info("⏱  %-14s %6.0fms %s", name, ms, detay)
 
 
+ILK_SES = "ilk-ses"
+
+
 class TurnTimer:
     """Bir sesli turun uçtan uca bütçesini takip eder.
 
-    Kabul kriteri: wake → ilk ses < 2000ms.
+    Kabul kriteri **yalnızca** wake → ilk duyulabilir ses. Cevabın çalma
+    süresi bütçeye girmez: uzun bir cevap turu doğal olarak uzatır ama
+    gecikme hissi ilk sesle biter. İkisi ayrı raporlanır.
     """
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
@@ -97,7 +102,20 @@ class TurnTimer:
         self._isaretler: list[tuple[str, float]] = []
 
     def mark(self, name: str) -> None:
-        self._isaretler.append((name, (time.perf_counter() - self._t0) * 1000))
+        self.mark_at(name, time.perf_counter())
+
+    def mark_at(self, name: str, ts: float) -> None:
+        """Geçmişte kalmış bir anı işaretle (`time.perf_counter()` değeri).
+
+        İlk ses, oynatıcının kendi iş parçacığında damgalanıyor ve biz onu
+        ancak sonradan öğreniyoruz. `asamalar()` ardışık farkları döndürdüğü
+        için işaretler sıralı tutulmalı, yoksa negatif süre çıkar.
+        """
+        kumulatif = (ts - self._t0) * 1000
+        yer = len(self._isaretler)
+        while yer > 0 and self._isaretler[yer - 1][1] > kumulatif:
+            yer -= 1
+        self._isaretler.insert(yer, (name, kumulatif))
 
     def asamalar(self) -> list[tuple[str, float]]:
         """(aşama adı, o aşamanın SÜRESİ) — kümülatif değil, fark.
@@ -113,10 +131,25 @@ class TurnTimer:
             onceki = kumulatif
         return asamalar
 
+    def ilk_ses_ms(self) -> float | None:
+        """Turun başından ilk duyulabilir sese kadar geçen süre."""
+        for ad, ms in self._isaretler:
+            if ad == ILK_SES:
+                return ms
+        return None
+
     def summary(self, budget_ms: float = 2000.0) -> None:
         if not _TIMINGS_ENABLED or not self._isaretler:
             return
-        toplam = self._isaretler[-1][1]
+        tur_sonu = self._isaretler[-1][1]
         parcalar = " → ".join(f"{ad} {ms:.0f}ms" for ad, ms in self._isaretler)
-        durum = "✓" if toplam <= budget_ms else "✗ BÜTÇE AŞILDI"
-        self._log.info("⏱  TUR %s  toplam %.0fms  [%s]", durum, toplam, parcalar)
+        ilk_ses = self.ilk_ses_ms()
+        if ilk_ses is None:
+            # İptal, hata ya da boş cevap — bütçe uygulanacak bir ses yok.
+            self._log.info("⏱  TUR —  ses çıkmadı  (tur %.0fms)  [%s]", tur_sonu, parcalar)
+            return
+        durum = "✓" if ilk_ses <= budget_ms else "✗ BÜTÇE AŞILDI"
+        self._log.info(
+            "⏱  TUR %s  ilk ses %.0fms  (tur %.0fms)  [%s]",
+            durum, ilk_ses, tur_sonu, parcalar,
+        )

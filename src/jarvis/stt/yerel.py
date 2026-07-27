@@ -28,14 +28,82 @@ ipucu olarak verilince ikisi de düzeliyor (ampirik).
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import importlib.util
 import logging
 import re
+from pathlib import Path
 
 import numpy as np
 
 from ..config import AudioCfg, SttCfg
 
 log = logging.getLogger("jarvis.stt")
+
+# CUDA kullanılamadığında düşülen güvenli çift.
+_CPU_HESAP = "int8"
+
+_cuda_yuklendi: bool | None = None  # None = henüz denenmedi
+
+
+def cuda_kutuphanelerini_yukle() -> bool:
+    """`nvidia-*-cu12` paketlerindeki cuDNN/cuBLAS'ı sürece yükler.
+
+    ctranslate2 bu kütüphaneleri `dlopen` ile arıyor ama pip paketleri sistem
+    yollarında değil. `LD_LIBRARY_PATH`'i sonradan değiştirmek işe yaramaz —
+    dinamik yükleyici onu süreç başlangıcında okuyor. Çözüm PyTorch'unkiyle
+    aynı: kütüphaneleri tam yolla, RTLD_GLOBAL ile önceden yükle; sonraki
+    `dlopen("libcudnn.so.9")` çağrısı yüklü olanı bulur.
+    """
+    global _cuda_yuklendi
+    if _cuda_yuklendi is not None:
+        return _cuda_yuklendi
+
+    spec = importlib.util.find_spec("nvidia")
+    yollar = list(spec.submodule_search_locations) if spec is not None else []
+    if not yollar:
+        log.warning("nvidia CUDA paketleri bulunamadı — `uv sync --extra gpu`")
+        _cuda_yuklendi = False
+        return False
+
+    bekleyen = sorted(
+        so for kok in yollar for so in Path(kok).glob("*/lib/*.so*")
+    )
+    cudnn_var = False
+    # Kütüphaneler birbirine bağımlı ve alfabetik sıra doğru sırayı vermiyor;
+    # başarısızları birkaç tur tekrar dene, sıra kendiliğinden çözülsün.
+    for _ in range(3):
+        kalan = []
+        for so in bekleyen:
+            try:
+                ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                kalan.append(so)
+            else:
+                cudnn_var = cudnn_var or so.name.startswith("libcudnn.so")
+        bekleyen = kalan
+        if not bekleyen:
+            break
+    if bekleyen:
+        log.warning("%d CUDA kütüphanesi yüklenemedi: %s",
+                    len(bekleyen), ", ".join(so.name for so in bekleyen[:3]))
+    _cuda_yuklendi = cudnn_var
+    return cudnn_var
+
+
+def cuda_hazir() -> bool:
+    """GPU'da whisper koşturulabilir mi? Kütüphaneleri de yükler."""
+    try:
+        import ctranslate2
+    except ImportError:  # pragma: no cover — faster-whisper kurulu değil
+        return False
+    try:
+        if ctranslate2.get_cuda_device_count() < 1:
+            log.warning("CUDA cihazı görünmüyor (sürücü yüklü mü?)")
+            return False
+    except Exception:  # noqa: BLE001 — ctranslate2 CUDA'sız derlenmiş olabilir
+        return False
+    return cuda_kutuphanelerini_yukle()
 
 # Whisper Türkçede sayıları rakama çeviriyor: "yüzde kırk" -> "%40",
 # "dokuzda" -> "9'da". Hızlı yol regex'leri sözcük biçimini bekliyor;
@@ -47,12 +115,15 @@ class YerelModel:
     """Süreç ömrü boyunca tek whisper örneği."""
 
     _model = None
-    _boyut: str | None = None
+    # Anahtar model adını DEĞİL üçlüyü tutar: cihaz ya da hesap tipi değişince
+    # de yeniden yüklenmeli, yoksa ölçüm eski modeli ölçer.
+    _anahtar: tuple[str, str, str] | None = None
 
     @classmethod
     def hazirla(cls, cfg: SttCfg):
         """Modeli yükler (gerekirse indirir) ve döner. Yeniden çağrılmak ucuz."""
-        if cls._model is not None and cls._boyut == cfg.yerel_model:
+        anahtar = (cfg.yerel_model, cfg.yerel_cihaz, cfg.yerel_hesap_tipi)
+        if cls._model is not None and cls._anahtar == anahtar:
             return cls._model
 
         try:
@@ -62,22 +133,44 @@ class YerelModel:
                 "faster-whisper kurulu değil — `uv sync --extra yerel` çalıştır"
             ) from exc
 
-        log.info("Whisper '%s' yükleniyor (ilk seferde indirilir)…", cfg.yerel_model)
+        cihaz, hesap = cls._cihaz_sec(cfg)
+        log.info(
+            "Whisper '%s' yükleniyor (%s/%s, ilk seferde indirilir)…",
+            cfg.yerel_model, cihaz, hesap,
+        )
         cls._model = WhisperModel(
             cfg.yerel_model,
-            device=cfg.yerel_cihaz,
-            compute_type=cfg.yerel_hesap_tipi,
+            device=cihaz,
+            compute_type=hesap,
             cpu_threads=cfg.yerel_is_parcacigi,
         )
-        cls._boyut = cfg.yerel_model
-        log.info("Whisper '%s' hazır", cfg.yerel_model)
+        cls._anahtar = anahtar
+        log.info("Whisper '%s' hazır (%s/%s)", cfg.yerel_model, cihaz, hesap)
         return cls._model
+
+    @staticmethod
+    def _cihaz_sec(cfg: SttCfg) -> tuple[str, str]:
+        """GPU istendi ama yoksa CPU'ya düş — sessizce değil, uyararak.
+
+        Sessiz düşüş bu projede yasak: VAD ölçek hatası tam da böyle aylarca
+        gizlendi (docs/kararlar.md K-019).
+        """
+        if cfg.yerel_cihaz != "cuda":
+            return cfg.yerel_cihaz, cfg.yerel_hesap_tipi
+        if cuda_hazir():
+            return "cuda", cfg.yerel_hesap_tipi
+        log.warning(
+            "CUDA istendi ama kullanılamıyor — CPU/%s'e düşülüyor (yavaş olacak). "
+            "Kurulum: uv sync --extra gpu",
+            _CPU_HESAP,
+        )
+        return "cpu", _CPU_HESAP
 
     @classmethod
     def sifirla(cls) -> None:
-        """Testler için — yüklü modeli bırakır."""
+        """Testler ve ölçüm betiği için — yüklü modeli bırakır."""
         cls._model = None
-        cls._boyut = None
+        cls._anahtar = None
 
 
 class YerelStream:

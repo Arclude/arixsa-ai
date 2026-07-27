@@ -34,10 +34,29 @@ class AudioCfg(BaseModel):
     output_device: str = ""
     sample_rate: int = 16000
     frame_ms: int = 80
+    # PortAudio tekil PipeWire düğümlerini göstermiyor — `sd.query_devices()`
+    # yalnızca genel "pulse"/"pipewire" aygıtlarını listeliyor. Yankı
+    # bastırmanın sanal düğümüne adıyla bağlanmanın yolu, PulseAudio
+    # istemcisinin okuduğu bu iki ortam değişkeni. YALNIZCA JARVIS sürecini
+    # etkiler; sistemin varsayılan cihazları değişmez.
+    # Kullanmak için input_device/output_device "pulse" olmalı.
+    pulse_source: str = ""
+    pulse_sink: str = ""
 
     @property
     def frame_samples(self) -> int:
         return self.sample_rate * self.frame_ms // 1000
+
+    def pulse_yonlendir(self) -> None:
+        """`PULSE_SOURCE`/`PULSE_SINK`'i ayarlar. Akış açılmadan önce çağrılmalı."""
+        import os
+
+        for degisken, deger in (
+            ("PULSE_SOURCE", self.pulse_source),
+            ("PULSE_SINK", self.pulse_sink),
+        ):
+            if deger:
+                os.environ[degisken] = deger
 
     @model_validator(mode="after")
     def _cerceve_boyutu(self) -> AudioCfg:
@@ -73,12 +92,20 @@ class WakeCfg(BaseModel):
 
 class VadCfg(BaseModel):
     threshold: float = Field(0.5, ge=0.0, le=1.0)
-    silence_ms: int = 700
+    # Konuşma sonu kararı — turun gecikmesine doğrudan biniyor.
+    silence_ms: int = 500
     prespeech_ms: int = 300
     max_utterance_s: int = 20
     # Silero'ya verilen alt parça boyutu. Yakalama çerçevesini TAM BÖLMELİ
     # (80ms @ 16kHz = 1280 örnek): 640 böler, Silero'nun varsayılanı 480 bölmez.
     silero_frame_size: int = Field(640, gt=0)
+    # Cevap çalarken kullanıcı konuşursa JARVIS susar.
+    # AKUSTİK YANKI BASTIRMA (AEC) OLMADAN AÇMA: mikrofon hoparlörü duyuyorsa
+    # JARVIS kendi sesiyle kendini keser. Kurulum: docs/ses-yankisi.md
+    barge_in: bool = False
+    # Kesme için kaç ardışık konuşma çerçevesi gerekli (80ms adım).
+    # Düşük = daha hızlı kesme ama daha çok yanlış kesme.
+    barge_in_cerceve: int = Field(4, ge=2, le=12)
 
 
 class SttCfg(BaseModel):
@@ -107,6 +134,29 @@ class SttCfg(BaseModel):
         if v not in allowed:
             raise ValueError(f"[stt] provider {sorted(allowed)} içinden biri olmalı")
         return v
+
+    @field_validator("yerel_cihaz")
+    @classmethod
+    def _cihaz(cls, v: str) -> str:
+        allowed = {"cpu", "cuda", "auto"}
+        if v not in allowed:
+            raise ValueError(f"[stt] yerel_cihaz {sorted(allowed)} içinden biri olmalı")
+        return v
+
+    @model_validator(mode="after")
+    def _cihaz_hesap_uyumu(self) -> SttCfg:
+        """CPU float16 çalıştıramaz — ctranslate2 sessizce int8'e düşürüyor.
+
+        Sessiz düşüş yerine kurulumda söyle: yanlış çift yazan kullanıcı
+        beklediği hızı alamadığında sebebini bulamıyor.
+        """
+        cpu_destegi = {"int8", "int8_float32", "float32"}
+        if self.yerel_cihaz == "cpu" and self.yerel_hesap_tipi not in cpu_destegi:
+            raise ValueError(
+                f"[stt] yerel_cihaz='cpu' ile yerel_hesap_tipi="
+                f"'{self.yerel_hesap_tipi}' çalışmaz — {sorted(cpu_destegi)} kullan"
+            )
+        return self
 
 
 class TtsCfg(BaseModel):
