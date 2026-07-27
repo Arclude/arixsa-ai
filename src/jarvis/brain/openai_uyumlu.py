@@ -40,7 +40,10 @@ from .prompts import sistem_promptu
 log = logging.getLogger("jarvis.brain")
 
 _AZAMI_MESAJ = 24
-_ZAMAN_ASIMI = httpx.Timeout(60.0, connect=10.0)
+# Sesli asistanda 60 saniye sessizlik "bozuldu" demek. Bu değer parçalar
+# ARASINDA geçen süreye bakıyor, uzun cevabı kesmiyor; takılan isteği kesiyor.
+# Canlı testte 30 saniyelik bir tur görüldü (sağlayıcı yavaşlaması).
+_ZAMAN_ASIMI = httpx.Timeout(20.0, connect=5.0)
 
 # Sağlayıcıların JSON Schema'da tolere etmediği, model için de gereksiz alanlar.
 _ATILACAK_SEMA_ANAHTARLARI = frozenset({"title", "default", "additionalProperties", "$schema"})

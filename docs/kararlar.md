@@ -804,3 +804,51 @@ Doğrulama: "dolar kaç lira" → önce kabuk denemesi, şimdi "Buna bakamıyoru
 
 Ayrıca prompt'a `<guvenilmeyen_icerik>` etiketlerini cevapta tekrarlamama
 kuralı eklendi — kullanıcı o etiketleri duyuyordu.
+
+---
+
+## K-030 — Canlı testte çıkan üç hata (masa başında görünmeyenler)
+
+Faz 0-2 ve 4 bittikten sonra gerçek mikrofonla denendi. Birim testlerin ve
+sentetik ölçümlerin hiçbiri bunları yakalamamıştı.
+
+**1. Barge-in her turda, daha JARVIS ağzını açmadan tetikliyordu.**
+Logda `beyin+tts 210ms` ardından "Sözüm kesildi". Sebep: `mic.pause()`
+kalkınca konuşma bittikten sonra kuyrukta kalan çerçeveler dinleyiciye
+gidiyordu — bunlar kullanıcının **kendi cümlesinin kuyruğu**. 4 ardışık
+çerçeve eşiği anında doluyordu.
+
+**Karar:** mikrofon düşünme sırasında yine duraklar; dinleyici ancak
+`player.ilk_ses_bekle()` döndükten sonra silahlanır ve `mic.resume()` o anda
+çağrılır (duraklamış olduğu için preroll da temizlenir). Barge-in zaten
+yalnızca ortada kesilecek bir ses varken anlamlı.
+
+**2. Whisper sessizliği altyazı jenerikleriyle dolduruyordu.**
+Gerçekten üretilenler: "Altyazı M.K.", "Bir sonraki videoda görüşmek üzere.",
+"İzlediğiniz için teşekkür ederim.", "Hoşçakalın." JARVIS bunların hepsine
+cevap vermeye çalıştı. Model altyazı verisiyle eğitildiği için sessizlikte bu
+kalıplara düşüyor.
+
+**Karar:** iki katmanlı süzgeç — `duration_after_vad` 0.35 sn'nin altındaysa
+metin uydurma sayılır; ayrıca gözlenen kalıplar elenir.
+
+**Kritik ayrıntı:** ilk sürüm serbest alt dizi arıyordu ve **"altyazıları aç"
+gibi gerçek bir komutu susturuyordu** — testte yakalandı. Kalıplar artık baştan
+sona çapalı ve sözcük sınırı arıyor; serbest arama yalnızca komutta geçmesi
+mümkün olmayan ifadeler için. İlke: *gerçek bir komutu susturmak, uydurmaya
+cevap vermekten daha kötü.* "Teşekkürler" bu yüzden listeye alınmadı.
+
+İkinci tuzak: `casefold()` Türkçe "İ"yi birleşik noktalı i'ye çeviriyor ve
+"İzlediğiniz için teşekkür" kalıbı sessizce kaçıyordu — bu da testte çıktı.
+`_sadelestir()` önce "İ"→"i", "I"→"ı" eşlemesini elle yapıyor.
+
+**3. Bütçe hâlâ yanlış şeyi ölçüyordu.** K-023 çalma süresini bütçeden
+çıkarmıştı ama kullanıcının **konuşma süresi** içeride kalmıştı: 3.4 saniye
+konuşan kullanıcı 4.6 saniyelik "gecikme" üretiyordu. Ölçülen sayı artık
+`konuşma sonu → ilk ses` (sektörün ölçtüğü sayı), bütçe 1500 ms. Aynı turda
+eski ölçüt 4584 ms derken gerçek gecikme ~1200 ms.
+
+Ayrıca: barge-in'siz normal bitişte `mic.bosalt()` çağrılıyor — cevap boyunca
+mikrofon canlı kaldığı için elde JARVIS'in kendi sesinin kalıntısı oluyor ve
+temizlenmezse bir sonraki turun preroll'una sızıyor. Kesilen turda
+temizlenmiyor: kullanıcı cümlesinin başı orada.

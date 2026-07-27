@@ -86,14 +86,22 @@ def stage(name: str, logger: logging.Logger | None = None) -> Iterator[dict]:
 
 
 ILK_SES = "ilk-ses"
+KONUSMA_SONU = "konuşma-sonu"
 
 
 class TurnTimer:
-    """Bir sesli turun uçtan uca bütçesini takip eder.
+    """Bir sesli turun gecikme bütçesini takip eder.
 
-    Kabul kriteri **yalnızca** wake → ilk duyulabilir ses. Cevabın çalma
-    süresi bütçeye girmez: uzun bir cevap turu doğal olarak uzatır ama
-    gecikme hissi ilk sesle biter. İkisi ayrı raporlanır.
+    Bütçeye giren tek şey **konuşma sonu → ilk duyulabilir ses**. İkisi de
+    bütçe dışı:
+
+    * Kullanıcının ne kadar konuştuğu bizim elimizde değil. Bunu saymak,
+      uzun konuşan kullanıcıyı yavaş sistem gibi gösteriyordu.
+    * Cevabın çalma süresi de öyle; uzun cevap turu uzatır ama gecikme hissi
+      ilk sesle biter.
+
+    Sektörde ölçülen sayı da bu (STT 200-500 + LLM 150-400 + TTS 200-400,
+    toplam hedef 600-900 ms).
     """
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
@@ -131,25 +139,36 @@ class TurnTimer:
             onceki = kumulatif
         return asamalar
 
-    def ilk_ses_ms(self) -> float | None:
-        """Turun başından ilk duyulabilir sese kadar geçen süre."""
-        for ad, ms in self._isaretler:
-            if ad == ILK_SES:
+    def _isaret_ms(self, ad: str) -> float | None:
+        for isim, ms in self._isaretler:
+            if isim == ad:
                 return ms
         return None
+
+    def ilk_ses_ms(self) -> float | None:
+        """Turun başından ilk duyulabilir sese kadar geçen süre."""
+        return self._isaret_ms(ILK_SES)
+
+    def cevap_gecikmesi_ms(self) -> float | None:
+        """Kullanıcı sustuktan ilk sese kadar — bütçenin uygulandığı sayı."""
+        ilk_ses = self._isaret_ms(ILK_SES)
+        if ilk_ses is None:
+            return None
+        konusma_sonu = self._isaret_ms(KONUSMA_SONU)
+        return ilk_ses - konusma_sonu if konusma_sonu is not None else ilk_ses
 
     def summary(self, budget_ms: float = 2000.0) -> None:
         if not _TIMINGS_ENABLED or not self._isaretler:
             return
         tur_sonu = self._isaretler[-1][1]
         parcalar = " → ".join(f"{ad} {ms:.0f}ms" for ad, ms in self._isaretler)
-        ilk_ses = self.ilk_ses_ms()
-        if ilk_ses is None:
+        gecikme = self.cevap_gecikmesi_ms()
+        if gecikme is None:
             # İptal, hata ya da boş cevap — bütçe uygulanacak bir ses yok.
             self._log.info("⏱  TUR —  ses çıkmadı  (tur %.0fms)  [%s]", tur_sonu, parcalar)
             return
-        durum = "✓" if ilk_ses <= budget_ms else "✗ BÜTÇE AŞILDI"
+        durum = "✓" if gecikme <= budget_ms else "✗ BÜTÇE AŞILDI"
         self._log.info(
-            "⏱  TUR %s  ilk ses %.0fms  (tur %.0fms)  [%s]",
-            durum, ilk_ses, tur_sonu, parcalar,
+            "⏱  TUR %s  cevap gecikmesi %.0fms  (tur %.0fms)  [%s]",
+            durum, gecikme, tur_sonu, parcalar,
         )

@@ -110,6 +110,44 @@ def cuda_hazir() -> bool:
 # çevirmezsek komut gereksiz yere dil modeline düşer.
 _YUZDE = re.compile(r"%\s*(\d+)")
 
+# VAD kırptıktan sonra bundan az konuşma kalıyorsa metin uydurmadır.
+_ASGARI_KONUSMA_S = 0.35
+
+_NOKTALAMA = re.compile(r"[^\w\s]", re.UNICODE)
+_BOSLUK = re.compile(r"\s+")
+
+# Whisper altyazı verisiyle eğitildi ve sessizliği jeneriklerle dolduruyor.
+# Buradakiler canlı testte GERÇEKTEN üretilenler.
+#
+# GERÇEK BİR KOMUTU SUSTURMAK, UYDURMAYA CEVAP VERMEKTEN DAHA KÖTÜ. Bu yüzden
+# iki ayrı liste var: "altyazı" tek başına uydurma ama "altyazıları aç" gerçek
+# bir komut. Baştan sona çapalı kalıplar sözcük sınırı arıyor; serbest arama
+# yalnızca komutta geçmesi mümkün olmayan ifadeler için.
+_UYDURMA_TAM = (
+    re.compile(r"^alt\s?yazı\b.{0,30}$"),      # "Altyazı M.K.", "altyazı: ..."
+    # "Teşekkürler" tek başına EKLENMEDİ: gerçek bir söz olabilir ve gözlenen
+    # uydurma zaten "izlediğiniz için teşekkür" biçiminde geliyor.
+)
+_UYDURMA_ICEREN = (
+    "izlediğiniz için teşekkür",
+    "bir sonraki videoda",
+    "abone olmayı unutmayın",
+    "kanalıma abone",
+    "subtitles by",
+    "amara org",
+)
+
+
+def _sadelestir(metin: str) -> str:
+    """Karşılaştırma için normalize eder.
+
+    `casefold()` Türkçe "İ"yi birleşik noktalı i'ye çeviriyor ve kalıp
+    eşleşmesi sessizce kaçırıyordu — önce elle eşle.
+    """
+    metin = metin.replace("İ", "i").replace("I", "ı")
+    metin = _NOKTALAMA.sub(" ", metin.casefold())
+    return _BOSLUK.sub(" ", metin).strip()
+
 
 class YerelModel:
     """Süreç ömrü boyunca tek whisper örneği."""
@@ -217,7 +255,7 @@ class YerelStream:
     def _cozumle(self, dalga: np.ndarray) -> str:
         model = YerelModel.hazirla(self._cfg)
         ipucu = ", ".join(self._cfg.keyterms) + "." if self._cfg.keyterms else None
-        segmentler, _ = model.transcribe(
+        segmentler, bilgi = model.transcribe(
             dalga,
             language=self._cfg.language,
             beam_size=self._cfg.yerel_beam,
@@ -227,9 +265,39 @@ class YerelStream:
             # ve yankı üretiyor.
             condition_on_previous_text=False,
         )
-        return "".join(s.text for s in segmentler).strip()
+        metin = "".join(s.text for s in segmentler).strip()
+
+        # VAD konuşmayı kırptıktan sonra elde kalan gerçek ses. Çok kısaysa
+        # whisper konuşma olmayan bir şeye metin uyduruyor.
+        kalan_s = getattr(bilgi, "duration_after_vad", None)
+        if kalan_s is not None and kalan_s < _ASGARI_KONUSMA_S and metin:
+            log.info(
+                "Konuşma çok kısa (%.2f sn) — uydurma sayılıp atıldı: %r",
+                kalan_s, metin,
+            )
+            return ""
+        return metin
+
+    @classmethod
+    def _duzelt(cls, metin: str) -> str:
+        """Hızlı yolun beklediği sözcük biçimine yaklaştırır."""
+        if cls._uydurma_mi(metin):
+            log.info("Whisper uydurması atıldı: %r", metin)
+            return ""
+        return _YUZDE.sub(r"yüzde \1", metin)
 
     @staticmethod
-    def _duzelt(metin: str) -> str:
-        """Hızlı yolun beklediği sözcük biçimine yaklaştırır."""
-        return _YUZDE.sub(r"yüzde \1", metin)
+    def _uydurma_mi(metin: str) -> bool:
+        """Whisper'ın sessizlikte ürettiği altyazı kalıplarını tanır.
+
+        Model altyazı verisiyle eğitildiği için sessizliği "abone olun",
+        "altyazı: falanca", "bir sonraki videoda görüşürüz" gibi jeneriklere
+        dolduruyor. Canlı testte her sessiz tur böyle bir cümle üretti ve
+        JARVIS bunlara cevap vermeye çalıştı.
+        """
+        sade = _sadelestir(metin)
+        if not sade:
+            return True
+        if any(kalip.match(sade) for kalip in _UYDURMA_TAM):
+            return True
+        return any(kalip in sade for kalip in _UYDURMA_ICEREN)

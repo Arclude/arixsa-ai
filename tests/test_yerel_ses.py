@@ -196,6 +196,59 @@ def test_tts_fabrikasi_eksik_piper_modelini_bildirir(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
+# Whisper uydurmaları — canlı testte her sessiz tur bir jenerik üretti
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "uydurma",
+    [
+        "Altyazı M.K.",
+        "altyazı m.k.",
+        "Bir sonraki videoda görüşmek üzere.",
+        "İzlediğiniz için teşekkür ederim.",
+        "Kanalıma abone olmayı unutmayın!",
+        "Subtitles by the Amara.org community",
+        "   ",
+    ],
+)
+def test_whisper_uydurmalari_atilir(uydurma: str):
+    """Bunlar gerçekten canlı testte üretildi; JARVIS hepsine cevap verdi."""
+    from jarvis.stt.yerel import YerelStream
+
+    assert YerelStream._duzelt(uydurma) == ""  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    "gercek",
+    [
+        "hava durumu nasıl",
+        "Spotify'da müziği başlat",
+        "saat kaç",
+        "sesi yüzde 40 yap",
+        "altyazıları aç",       # "altyazı" geçiyor ama gerçek bir komut
+        "altyazıyı kapat",
+        "teşekkürler",          # tek başına gerçek bir söz olabilir
+        "İzmir'de hava nasıl",  # baş harfi İ — casefold tuzağı
+    ],
+)
+def test_gercek_komutlar_atilmaz(gercek: str):
+    """Bir komutu susturmak, uydurmaya cevap vermekten daha kötü."""
+    from jarvis.stt.yerel import YerelStream
+
+    assert YerelStream._duzelt(gercek) != ""  # noqa: SLF001
+
+
+def test_turkce_i_harfi_kaliplari_bozmaz():
+    """casefold() 'İ'yi birleşik noktalı i'ye çeviriyor; eşleşme kaçıyordu."""
+    from jarvis.stt.yerel import _sadelestir
+
+    assert _sadelestir("İzlediğiniz İÇİN teşekkür ederim.") == (
+        "izlediğiniz için teşekkür ederim"
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Seslendirme kuyruğu — sentez LLM akışını bloklamamalı
 # --------------------------------------------------------------------------- #
 

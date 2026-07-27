@@ -257,3 +257,61 @@ def test_duraklatilmamis_mikrofonun_preroll_u_silinmez():
     mic.pause()
     mic.resume()
     assert len(mic._preroll) == 0  # noqa: SLF001
+
+
+async def test_kesme_dinleyicisi_ses_cikmadan_silahlanmaz():
+    """Canlı testte her tur daha JARVIS konuşmadan iptal oluyordu.
+
+    Sebep: dinleyici turun başında kuyruktaki bayat çerçeveleri — kullanıcının
+    kendi cümlesinin kuyruğunu — okuyup konuşma sanıyordu.
+    """
+    from jarvis.app import Jarvis
+    from jarvis.config import Config
+
+    class SahteOynatici:
+        async def ilk_ses_bekle(self, timeout: float = 60.0):
+            return None  # hiç ses çıkmadı
+
+    class SahteMikrofon:
+        def __init__(self):
+            self.cerceve_istendi = False
+
+        def resume(self): ...
+
+        def frames(self):
+            self.cerceve_istendi = True
+            raise AssertionError("ses çıkmadan çerçeve okunmamalı")
+
+    mic = SahteMikrofon()
+    kesildi = __import__("asyncio").Event()
+    j = Jarvis(Config())
+
+    await j._kesme_bekle(mic, SahteOynatici(), kesildi)  # noqa: SLF001
+
+    assert mic.cerceve_istendi is False
+    assert not kesildi.is_set()
+
+
+def test_butce_kullanicinin_konusma_suresini_saymaz():
+    """Uzun konuşan kullanıcı yavaş sistem gibi görünüyordu."""
+    from jarvis.logging_setup import TurnTimer
+
+    z = TurnTimer()
+    z._isaretler = [  # noqa: SLF001
+        ("uyandı", 0.0),
+        ("konuşma-sonu", 3400.0),   # kullanıcı 3.4 sn konuştu
+        ("stt", 3700.0),
+        ("ilk-ses", 4600.0),
+        ("çalma", 9000.0),
+    ]
+    # Eski ölçüt 4600ms derdi; gerçek gecikme 1200ms.
+    assert z.cevap_gecikmesi_ms() == 1200.0
+    assert z.ilk_ses_ms() == 4600.0
+
+
+def test_konusma_sonu_yoksa_ilk_sese_duser():
+    from jarvis.logging_setup import TurnTimer
+
+    z = TurnTimer()
+    z._isaretler = [("uyandı", 0.0), ("ilk-ses", 900.0)]  # noqa: SLF001
+    assert z.cevap_gecikmesi_ms() == 900.0

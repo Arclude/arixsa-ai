@@ -148,6 +148,16 @@ class AudioCapture:
         self._paused = True
         self.drain()
 
+    def bosalt(self) -> None:
+        """Kuyruğu ve ön-tamponu koşulsuz temizle.
+
+        Barge-in açıkken mikrofon cevap boyunca canlı kalıyor; tur bittiğinde
+        elde JARVIS'in kendi sesinin kalıntısı oluyor. Temizlenmezse bir
+        sonraki turun preroll'una sızıp whisper'a gidiyor.
+        """
+        self._preroll.clear()
+        self.drain()
+
     def resume(self) -> None:
         """Duraklatılmışsa devam ettir.
 

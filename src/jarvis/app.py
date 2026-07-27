@@ -26,7 +26,7 @@ from .audio.wake import WakeWordDetector
 from .brain import BrainError, beyin_olustur
 from .brain.router import Router
 from .config import Config
-from .logging_setup import ILK_SES, TurnTimer, stage
+from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, stage
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
 from .security.confirm import KDialogOnaylayici
@@ -48,8 +48,10 @@ __all__ = ["Asama", "Jarvis"]
 # Cümle hazır olduğunda seslendiren geri çağrı.
 Konusucu = Callable[[str], Awaitable[None]]
 
-# Kabul kriteri: uyandırma → ilk ses < 2000ms. Arayüzdeki bütçe çizgisi de bu.
-_BUTCE_MS = 2000.0
+# Kabul kriteri: kullanıcı susunca → ilk duyulabilir ses. Kullanıcının konuşma
+# süresi ve cevabın çalma süresi bütçeye GİRMEZ (bkz. TurnTimer).
+# Sektör hedefi 600-900ms; 1500 şu an için gerçekçi ara hedef.
+_BUTCE_MS = 1500.0
 
 
 async def _once_biten(coro: Awaitable[Any], kesildi: asyncio.Event) -> Any | None:
@@ -573,8 +575,12 @@ class Jarvis:
 
         # --- Dinle + eşzamanlı yazıya dök ------------------------------
         with stage("stt") as s:
-            metin = await self._dinle_ve_yaz(mic, endpointer)
+            metin, konusma_sonu = await self._dinle_ve_yaz(mic, endpointer)
             s["chars"] = len(metin)
+        # Gecikme bütçesi buradan sayılır: kullanıcının ne kadar konuştuğu
+        # bizim elimizde değil, susmasından sonrası bizim.
+        if konusma_sonu is not None:
+            zamanlayici.mark_at(KONUSMA_SONU, konusma_sonu)
         zamanlayici.mark("stt")
 
         if not metin:
@@ -586,17 +592,17 @@ class Jarvis:
         self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
 
         self._asamaya_gec(Asama.DUSUNUYOR)
-        kesildi = asyncio.Event()
-        kesme_gorevi: asyncio.Task | None = None
-        if self._cfg.vad.barge_in:
-            # Mikrofon açık kalır: kullanıcı sözü kesebilsin. Bunun çalışması
-            # AEC'ye bağlı — yoksa JARVIS kendi sesini duyup kendini keser.
-            kesme_gorevi = asyncio.create_task(self._kesme_bekle(mic, kesildi))
-        else:
-            mic.pause()  # TTS'i kendi mikrofonundan duymasın
+        # Düşünme sırasında dinlenecek bir şey yok; mikrofon her hâlükârda
+        # duraklar. Barge-in ancak ORTADA KESİLECEK BİR SES VARKEN anlamlı ve
+        # dinleyici tam o anda silahlanıyor (bkz. _kesme_bekle).
+        mic.pause()
 
         player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
         player.start()
+        kesildi = asyncio.Event()
+        kesme_gorevi: asyncio.Task | None = None
+        if self._cfg.vad.barge_in:
+            kesme_gorevi = asyncio.create_task(self._kesme_bekle(mic, player, kesildi))
         seslendirme = self._konusucu_yap(player)
         ilk_cumle = asyncio.Event()
 
@@ -648,7 +654,12 @@ class Jarvis:
         with stage("çalma"):
             if await _once_biten(player.wait(timeout=60), kesildi) is None:
                 # Cevabın ortasında kesildi — sustur, kullanıcıyı dinlemeye dön.
+                # Kuyruk TEMİZLENMEZ: kullanıcı cümlesinin başı orada.
                 player.cancel()
+            else:
+                # Normal bitiş: elde kalan JARVIS'in kendi sesinin kalıntısı,
+                # bir sonraki turun preroll'una sızmasın.
+                mic.bosalt()
         # Oynatıcı kendi iş parçacığında damgaladı; bütçenin ölçüldüğü an bu.
         if (ts := player.ilk_ses_zamani) is not None:
             zamanlayici.mark_at(ILK_SES, ts)
@@ -660,8 +671,20 @@ class Jarvis:
 
     # ----------------------------------------------------------------- #
 
-    async def _kesme_bekle(self, mic: AudioCapture, kesildi: asyncio.Event) -> None:
-        """Cevap çalarken kullanıcı konuşmaya başlarsa bayrağı kaldırır."""
+    async def _kesme_bekle(
+        self, mic: AudioCapture, player: StreamPlayer, kesildi: asyncio.Event
+    ) -> None:
+        """Cevap DUYULMAYA BAŞLADIKTAN sonra kullanıcı konuşursa bayrağı kaldırır.
+
+        İlk sesi beklemek şart. Dinleyici turun başında silahlanırsa kuyrukta
+        kalan bayat çerçeveleri — kullanıcının kendi cümlesinin kuyruğunu —
+        okuyup daha JARVIS ağzını açmadan "sözüm kesildi" diyor. Canlı testte
+        her tur böyle iptal oluyordu.
+        """
+        if await player.ilk_ses_bekle() is None:
+            return  # hiç ses çıkmadı: kesilecek bir şey yok
+        mic.resume()  # duraklamış olduğu için preroll da temizlenir
+
         vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
         esik = self._cfg.vad.barge_in_cerceve
         async for frame in mic.frames():
@@ -680,9 +703,16 @@ class Jarvis:
 
     # ----------------------------------------------------------------- #
 
-    async def _dinle_ve_yaz(self, mic: AudioCapture, endpointer: SpeechEndpointer) -> str:
-        """Kullanıcı konuşurken sesi Deepgram'e akıtır, sustuğunda metni döner."""
+    async def _dinle_ve_yaz(
+        self, mic: AudioCapture, endpointer: SpeechEndpointer
+    ) -> tuple[str, float | None]:
+        """Kullanıcı konuşurken sesi STT'ye akıtır, sustuğunda metni döner.
+
+        İkinci değer konuşmanın bittiği an (`time.perf_counter()`) — gecikme
+        bütçesi buradan sayılıyor. Konuşma hiç algılanmadıysa `None`.
+        """
         endpointer.reset()
+        konusma_sonu: float | None = None
 
         async with stt_akisi(self._cfg) as dg:
             # Uyandırma kelimesinden hemen sonraki ses — komutun ilk hecesi
@@ -698,11 +728,14 @@ class Jarvis:
                 await dg.send(frame)
                 self._seviye_yayinla(frame)
                 if endpointer.update(frame) is Durum.BITTI:
+                    # Sessizlik eşiği DOLDUKTAN sonra buradayız; konuşmanın
+                    # bittiği an o kadar geride.
+                    konusma_sonu = time.perf_counter() - self._cfg.vad.silence_ms / 1000
                     break
 
             if not endpointer.konusma_algilandi:
-                return ""
-            return await dg.finish()
+                return "", None
+            return await dg.finish(), konusma_sonu
 
     # ----------------------------------------------------------------- #
 
