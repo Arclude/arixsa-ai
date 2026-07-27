@@ -74,7 +74,12 @@ piper_data_dir = "~/.local/share/jarvis/piper"
 # "anthropic" = api.anthropic.com. "openai" = /v1/chat/completions konuşan
 # her sağlayıcı (Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama).
 provider = "openai"
-model = "gemini-3.1-flash-lite"
+# Ölçüm (21 araç şemasıyla, ilk cümleye kadar — docs/kararlar.md K-028):
+#   gemini-3.1-flash-lite  3953ms / araçlı 6270ms
+#   gemini-3.5-flash-lite   805ms / araçlı 1354ms   ← seçilen
+#   gemini-3.5-flash       1932ms / araçlı 3745ms
+#   gemini-3.6-flash       1781ms / araçlı 3999ms
+model = "gemini-3.5-flash-lite"
 # provider="openai" iken ZORUNLU: sağlayıcının /v1 kök adresi.
 # Gemini      : https://generativelanguage.googleapis.com/v1beta/openai
 # OpenRouter  : https://openrouter.ai/api/v1
@@ -94,7 +99,9 @@ prompt_cache = true
 # Sağlayıcının düşünme adımı. Düşünme = doğrudan gecikme: gemini-3.1-flash-lite
 # "none" ile 0.63-0.71 sn, açıkken 2.5-4.3 sn ölçüldü (docs/kararlar.md K-017).
 # Boş string = parametreyi hiç gönderme (kabul etmeyen sağlayıcılar için).
-reasoning_effort = "none"
+# DİKKAT: gemini-3.5-flash-lite "none" gönderilince HTTP 400 veriyor; boş
+# string = parametreyi hiç gönderme. 3.1-flash-lite'ta "none" gerekliydi.
+reasoning_effort = ""
 
 max_tokens = 2048
 max_tool_iterations = 8

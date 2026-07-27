@@ -35,7 +35,7 @@ from ..config import Config
 # BrainError tek yerde tanımlı kalmalı: app.py tek bir except ile iki arka ucu
 # da yakalıyor, ayrı sınıflar sessizce yakalanmayan hataya dönüşür.
 from .agent import BrainError
-from .prompts import SISTEM_PROMPT
+from .prompts import sistem_promptu
 
 log = logging.getLogger("jarvis.brain")
 
@@ -111,6 +111,10 @@ class OpenAIUyumluBrain:
                 "Web arama bu sağlayıcıda desteklenmiyor — [web] arama_etkin "
                 "yok sayılıyor"
             )
+        # Prompt modelin GERÇEK yeteneğini anlatmalı: "web aramasını kullan"
+        # denip arama verilmezse model kabuktan curl çalıştırmaya kalkıyor
+        # (docs/kararlar.md K-021).
+        self._sistem = sistem_promptu(arama_var=False)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -124,7 +128,7 @@ class OpenAIUyumluBrain:
     def _govde(self, mesajlar: list[dict]) -> dict:
         govde: dict[str, Any] = {
             "model": self._cfg.brain.model,
-            "messages": [{"role": "system", "content": SISTEM_PROMPT}, *mesajlar],
+            "messages": [{"role": "system", "content": self._sistem}, *mesajlar],
             "max_tokens": self._cfg.brain.max_tokens,
             "stream": True,
         }

@@ -755,3 +755,52 @@ rahatsız edici.
 Barge-in'de mikrofon hiç duraklatılmadığı için bu, kullanıcının sözü kestiği
 andaki ilk hecesini siliyordu. `resume()` artık duraklatılmamışken hiçbir şey
 yapmıyor.
+
+---
+
+## K-028 — Model seçimi ölçümle: 3.1-flash-lite → 3.5-flash-lite
+
+**Bulgu:** beyin aşaması 5 saniyeyi buluyordu ve bu STT'den sonra kalan en
+büyük kalemdi. Sebep kodda değil model seçimindeydi.
+
+**Ölçüm** (21 gerçek araç şemasıyla, ilk cümleye kadar):
+
+| model | basit soru | araçlı soru |
+|---|---|---|
+| gemini-3.1-flash-lite (eski) | 3953 ms | 6270 ms |
+| **gemini-3.5-flash-lite** | **805 ms** | **1354 ms** |
+| gemini-3.5-flash | 1932 ms | 3745 ms |
+| gemini-3.6-flash | 1781 ms | 3999 ms |
+
+**Tuzak:** `gemini-3.5-flash-lite` `reasoning_effort: "none"` gönderilince
+**HTTP 400** veriyor. 3.1-flash-lite'ta ise "none" gerekliydi (açıkken 2.5-4.3
+sn). Yani parametre modele göre ya zorunlu ya yasak — `[brain]
+reasoning_effort = ""` (hiç gönderme) bu yüzden var. Sağlayıcı değiştirirken
+ilk bakılacak yer burası.
+
+K-017'deki 0.63-0.71 sn ölçümü **araçsız** yapılmıştı; 21 araç şeması
+istekle birlikte gidince aynı model 4 saniyeye çıkıyor. Model ölçümü
+gerçek yükle yapılmalı.
+
+---
+
+## K-029 — Prompt yalnızca gerçekten var olan yeteneği anlatır
+
+**Bulgu:** `SISTEM_PROMPT` sabit bir metindi ve her arka uçta aynı gidiyordu.
+İçinde "güncel bilgi gerektiren sorularda web aramasını kullan" yazıyor, ama
+sunucu taraflı arama yalnızca Anthropic'te var — Gemini'de yok ve kod bunu
+yalnızca bir WARNING ile geçiyordu.
+
+Model olmayan yeteneği kullanmaya çalışınca kendine yol arıyor: K-021'de
+ölçülen davranış, kabuktan `curl wttr.in` çalıştırmaya kalkmasıydı — üstelik
+yanlış duyulan bir cümleden üretilmiş komutla.
+
+**Karar:** `sistem_promptu(arama_var: bool)`. Arama yokken bölüm, modelin
+gerçekten sahip olduğu araçları (`hava_durumu`, `bilgi_ara`) gösteriyor ve
+bilmediğini söylemesini istiyor; ayrıca `komut_calistir`ın bir arama aracı
+olmadığını açıkça yazıyor.
+
+Doğrulama: "dolar kaç lira" → önce kabuk denemesi, şimdi "Buna bakamıyorum."
+
+Ayrıca prompt'a `<guvenilmeyen_icerik>` etiketlerini cevapta tekrarlamama
+kuralı eklendi — kullanıcı o etiketleri duyuyordu.

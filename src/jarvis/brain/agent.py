@@ -31,7 +31,7 @@ from anthropic import (
 )
 
 from ..config import Config
-from .prompts import SISTEM_PROMPT
+from .prompts import sistem_promptu
 
 log = logging.getLogger("jarvis.brain")
 
@@ -74,6 +74,8 @@ class Brain:
                 }
             )
             log.info("Web arama etkin (%s)", cfg.web.arama_araci)
+        # Prompt yalnızca gerçekten verilen yeteneği anlatır (K-021).
+        self._sistem = sistem_promptu(arama_var=cfg.web.arama_etkin)
 
     async def aclose(self) -> None:
         await self._client.close()
@@ -88,7 +90,7 @@ class Brain:
         p: dict[str, Any] = {
             "model": self._cfg.brain.model,
             "max_tokens": self._cfg.brain.max_tokens,
-            "system": SISTEM_PROMPT,
+            "system": self._sistem,
             "messages": mesajlar,
             "tools": self._tools,
             # Adaptive thinking: KAPATILMAZ (K-004). Hız effort ile ayarlanır.

@@ -32,7 +32,9 @@ from .registry import jarvis_tool
 
 log = logging.getLogger("jarvis.tools.web")
 
-_ZAMAN_ASIMI = httpx.Timeout(12.0, connect=5.0)
+# Sesli asistanda 12 saniye beklemek "cevap gelmedi" demek. wttr.in zaman zaman
+# hız sınırlaması yapıyor; uzun beklemektense "ulaşamadım" demek daha iyi.
+_ZAMAN_ASIMI = httpx.Timeout(5.0, connect=2.5)
 _AZAMI_KARAKTER = 3000
 
 # Şehir/konu adı URL'ye girmeden önce daraltılır: kabuk yok ama yine de
