@@ -315,3 +315,55 @@ def test_konusma_sonu_yoksa_ilk_sese_duser():
     z = TurnTimer()
     z._isaretler = [("uyandı", 0.0), ("ilk-ses", 900.0)]  # noqa: SLF001
     assert z.cevap_gecikmesi_ms() == 900.0
+
+
+# --------------------------------------------------------------------------- #
+# Uyandırma — uçtan uca (ses üret → algıla)
+# --------------------------------------------------------------------------- #
+
+
+def _piper_hazir() -> bool:
+    from jarvis.config import load_config
+
+    try:
+        return load_config().tts.piper_model_yolu.is_file()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@pytest.mark.skipif(not _piper_hazir(), reason="Piper sesi indirilmemiş")
+async def test_uyandirma_kelimesi_uctan_uca_tetikler():
+    """Ses hattındaki sessiz bozulmalara karşı tek uçtan uca koruma.
+
+    Uyandırma çalışmazsa JARVIS tamamen sağır olur ama hiçbir hata vermez —
+    log da sessiz kalır. Ölçek/format hataları (K-019) tam olarak böyle
+    aylarca gizlendi.
+    """
+    import numpy as np
+
+    from jarvis.audio.wake import WakeWordDetector
+    from jarvis.config import load_config
+    from jarvis.tts import tts_olustur
+
+    cfg = load_config()
+    tts = tts_olustur(cfg)
+    try:
+        pcm = await tts.synthesize("Hey Jarvis.")
+    finally:
+        await tts.aclose()
+
+    ses = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    hedef = int(len(ses) * cfg.audio.sample_rate / cfg.tts.sample_rate)
+    ses = np.interp(
+        np.linspace(0, len(ses) - 1, hedef), np.arange(len(ses)), ses
+    ).astype(np.int16)
+    # Model bağlam tamponu istiyor; sessizlikle çevrele.
+    sessizlik = np.zeros(cfg.audio.sample_rate, dtype=np.int16)
+    ses = np.concatenate([sessizlik, ses, sessizlik[: cfg.audio.sample_rate // 2]])
+
+    wake = WakeWordDetector(cfg.wake)
+    boy = cfg.audio.frame_samples
+    tetikledi = any(
+        wake.triggered(ses[i : i + boy]) for i in range(0, len(ses) - boy, boy)
+    )
+    assert tetikledi, f"'Hey Jarvis' eşik {cfg.wake.threshold} ile algılanmadı"
