@@ -57,6 +57,16 @@ class Brain:
         if cfg.brain.base_url:
             istemci_ek["base_url"] = cfg.brain.base_url
             log.info("Anthropic uç noktası: %s", cfg.brain.base_url)
+        if cfg.brain.cf_access:
+            cf = cfg.secrets.cf_access_basliklari()
+            if not cf:
+                raise ValueError(
+                    "[brain] cf_access = true ama servis token'ı yok — "
+                    "~/.config/jarvis/secrets.env içine CF_ACCESS_CLIENT_ID ve "
+                    "CF_ACCESS_CLIENT_SECRET yaz"
+                )
+            istemci_ek["default_headers"] = cf
+            log.info("Cloudflare Access başlıkları etkin (%s)", cfg.brain.base_url)
         self._client = AsyncAnthropic(
             api_key=cfg.secrets.anthropic_api_key, **istemci_ek
         )

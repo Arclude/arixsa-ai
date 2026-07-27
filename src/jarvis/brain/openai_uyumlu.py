@@ -95,9 +95,21 @@ class OpenAIUyumluBrain:
             }
             for t in tools
         ]
+        basliklar = {"Authorization": f"Bearer {cfg.secrets.openai_api_key}"}
+        if cfg.brain.cf_access:
+            cf = cfg.secrets.cf_access_basliklari()
+            if not cf:
+                raise ValueError(
+                    "[brain] cf_access = true ama servis token'ı yok — "
+                    "~/.config/jarvis/secrets.env içine CF_ACCESS_CLIENT_ID ve "
+                    "CF_ACCESS_CLIENT_SECRET yaz"
+                )
+            basliklar.update(cf)
+            log.info("Cloudflare Access başlıkları etkin (%s)", cfg.brain.base_url)
+
         self._client = httpx.AsyncClient(
             base_url=cfg.brain.base_url,
-            headers={"Authorization": f"Bearer {cfg.secrets.openai_api_key}"},
+            headers=basliklar,
             timeout=_ZAMAN_ASIMI,
         )
         log.info(

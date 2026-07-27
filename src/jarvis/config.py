@@ -216,6 +216,14 @@ class BrainCfg(BaseModel):
     # Bedrock/Vertex geçidi, kendi aracın) kullanıyorsan buraya yaz.
     # ANTHROPIC_BASE_URL ortam değişkeni bunu ezer.
     base_url: str = ""
+    # base_url Cloudflare Access arkasındaysa true yap; CF-Access-Client-Id ve
+    # -Secret başlıkları isteğe eklenir.
+    #
+    # AÇIK BİR ANAHTAR OLMASI KASITLI. Bu başlıklar sırf secrets.env'de değer
+    # var diye gönderilseydi, base_url bir gün Gemini'ye/OpenAI'ye çevrildiğinde
+    # Cloudflare gizli anahtarın o sağlayıcıya sızardı. Nereye gönderileceği
+    # tahmin edilmez, yazılır.
+    cf_access: bool = False
 
     @field_validator("base_url")
     @classmethod
@@ -224,6 +232,16 @@ class BrainCfg(BaseModel):
         if v and not v.startswith(("http://", "https://")):
             raise ValueError("base_url http:// veya https:// ile başlamalı")
         return v
+
+    @model_validator(mode="after")
+    def _cf_access_hedefi(self) -> BrainCfg:
+        """CF Access yalnızca kendi uç noktanda anlamlı."""
+        if self.cf_access and not self.base_url:
+            raise ValueError(
+                "[brain] cf_access = true ama base_url boş — Cloudflare Access "
+                "başlıkları yalnızca kendi korumalı uç noktana gönderilir"
+            )
+        return self
 
     @field_validator("effort")
     @classmethod
@@ -326,6 +344,19 @@ class Secrets(BaseModel):
     openai_api_key: str = ""
     deepgram_api_key: str = ""
     elevenlabs_api_key: str = ""
+    # Cloudflare Access servis token'ı — API anahtarı DEĞİL, kapı anahtarı.
+    # Yalnızca [brain] cf_access = true iken gönderilir (bkz. BrainCfg).
+    cf_access_client_id: str = ""
+    cf_access_client_secret: str = ""
+
+    def cf_access_basliklari(self) -> dict[str, str]:
+        """Cloudflare Access başlıkları; ikisi de doluysa."""
+        if self.cf_access_client_id and self.cf_access_client_secret:
+            return {
+                "CF-Access-Client-Id": self.cf_access_client_id,
+                "CF-Access-Client-Secret": self.cf_access_client_secret,
+            }
+        return {}
 
     def missing(self, *needed: str) -> list[str]:
         """İstenen anahtarlardan boş olanların ENV adlarını döner."""
@@ -388,6 +419,8 @@ def _load_secrets() -> Secrets:
         ),
         deepgram_api_key=os.getenv("DEEPGRAM_API_KEY", ""),
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+        cf_access_client_id=os.getenv("CF_ACCESS_CLIENT_ID", ""),
+        cf_access_client_secret=os.getenv("CF_ACCESS_CLIENT_SECRET", ""),
     )
 
 

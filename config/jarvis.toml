@@ -88,6 +88,13 @@ model = "gemini-3.5-flash-lite"
 # ANTHROPIC_BASE_URL ortam değişkeni bu satırı ezer.
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
 
+# Kendi uç noktan Cloudflare Access arkasındaysa true yap; secrets.env'deki
+# CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET başlık olarak eklenir.
+# Açık anahtar KASITLI: sırf secrets.env'de değer var diye gönderilseydi,
+# base_url bir gün Gemini'ye çevrildiğinde Cloudflare gizli anahtarın oraya
+# sızardı. base_url boşken açılamaz.
+cf_access = false
+
 # --- yalnızca provider="anthropic" ---
 # Sesli asistanda gecikme kritik: effort=low + adaptive thinking.
 # DİKKAT: thinking KAPATILMAZ — Opus 5'te thinking kapalıyken araç çağrıları

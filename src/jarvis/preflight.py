@@ -221,8 +221,33 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
             else Sonuc("hata", etiket, "boş", f"{nereden} adresinden al")
         )
 
+    out.append(_cf_access_kontrolu(cfg))
     out.extend(_yerel_ses_kontrolleri(cfg))
     return out
+
+
+def _cf_access_kontrolu(cfg: Config) -> Sonuc:
+    """Cloudflare Access token'ı nereye gidiyor — ve gidiyor mu?"""
+    from urllib.parse import urlparse
+
+    var = bool(cfg.secrets.cf_access_basliklari())
+    if not cfg.brain.cf_access:
+        if var:
+            # Kullanıcı token yazmış ama anahtarı açmamış: sessiz kalırsak
+            # "neden 403 alıyorum" sorusunun cevabı hiçbir yerde yazmaz.
+            return Sonuc(
+                "uyarı", "Cloudflare Access", "token var ama kapalı — gönderilmiyor",
+                "config/jarvis.toml → [brain] cf_access = true",
+            )
+        return Sonuc("ok", "Cloudflare Access", "kullanılmıyor")
+
+    if not var:
+        return Sonuc(
+            "hata", "Cloudflare Access", "açık ama servis token'ı boş",
+            "secrets.env → CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET",
+        )
+    sunucu = urlparse(cfg.brain.base_url).netloc or cfg.brain.base_url
+    return Sonuc("ok", "Cloudflare Access", f"açık → {sunucu}")
 
 
 def _barge_in_kontrolu(cfg) -> Sonuc | None:
