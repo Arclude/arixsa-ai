@@ -1254,3 +1254,14 @@ her soru için ayrı bir `claude -p` açar (`brain/hesaplar.py`).
 - `MCP_CONNECTION_NONBLOCKING=false` şart: yoksa süreç bağlantılar yüklenmeden, araçsız başlıyor.
 - Sonuç sarmalanır: görev metnini başkası yazmış olabilir. Süre ~12 sn, ilk seferde ~25 sn.
 - Yedek model (Gemini) devredeyken sorulursa görev bilgisi Google'a gider.
+
+## K-052 — Gmail: iki hesap, yalnızca okuma
+
+Kullanıcı iki hesabın da okunmasını istedi. `mail_bak`, K-051'in yolunu kullanır: açık araçlar yalnızca
+arama, konuşma/mail okuma ve etiket listesi.
+
+- Mail en kolay enjeksiyon yolu: herkes mail atabilir. Maili okuyan sürecin yazan aracı yok; ana beyne
+  sarmalanmış özet gelir ve oradaki riskli araçlar onay ister (K-005).
+- Doğrulama kodu, parola ve giriş bağlantısı özete yazılmaz. Bu kural yalnızca prompttadır.
+- Hesaplardan birine ulaşılamazsa sonuç "eksik" diye işaretlenir; "mailin yok" denmesin.
+- Sesli okunan cevap diğer cevaplar gibi yerel günlüğe de düşer.

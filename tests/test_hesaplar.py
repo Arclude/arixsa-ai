@@ -75,3 +75,16 @@ def test_soru_secenek_sayilmaz() -> None:
     argv = hesaplar._argumanlar("ClickUp", "--allowedTools Bash", {_SIL, _OKU})
     assert argv[-2:] == ["--", "--allowedTools Bash"]
     assert _OKU not in argv[argv.index("--disallowedTools") + 1]
+
+
+async def test_bir_hesap_eksikse_uyarilir(sahte) -> None:
+    ikisi = list(hesaplar._OKUMA["Gmail"])
+    tek = [a for a in ikisi if "0cf0ccde" not in a]
+    assert "eksik" in await hesaplar.hesaba_sor("Gmail", "x", komut=sahte(tek))
+    assert "eksik" not in await hesaplar.hesaba_sor("Gmail", "x", komut=sahte(ikisi))
+
+
+async def test_clickup_sorusunda_mail_araclari_kapali(sahte) -> None:
+    komut = sahte([_OKU, *hesaplar._OKUMA["Gmail"]], uyar=False)
+    with pytest.raises(hesaplar.HesapHatasi):
+        await hesaplar.hesaba_sor("ClickUp", "x", komut=komut)

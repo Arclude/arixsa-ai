@@ -345,7 +345,7 @@ phrases = ["dünkü notlarım", "dün ne not almışım", "dünkü notlarımı o
 phrases = [
     # Faz 3 — mail
     "mailleri kontrol et", "gelen kutusuna bak", "önemli mail var mı",
-    "maili oku", "mail gönder", "cevap yaz",
+    "maili oku", "mail gönder", "cevap yaz", "yeni mailim var mı",
     # Faz 3 — takvim
     "takvimime bak", "bugün toplantım var mı", "toplantı ekle",
     "yarına randevu ekle", "gündemim ne",

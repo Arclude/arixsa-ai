@@ -35,7 +35,7 @@ from .security.policy import Politika, politika_ayarla
 from .stt import stt_akisi, stt_hazirla
 
 # Bu importlar araçları kayıt defterine yazar — kaldırma.
-from .tools import clickup, desktop, files, notes, paket, shell, web  # noqa: F401
+from .tools import desktop, files, hesap, notes, paket, shell, web  # noqa: F401
 from .tools.registry import araclari_al, ozet
 from .tts import TtsError, tts_olustur
 from .tts.kuyruk import SeslendirmeKuyrugu

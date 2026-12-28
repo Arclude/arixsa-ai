@@ -45,12 +45,28 @@ _OKUMA: dict[str, tuple[str, ...]] = {
             "get_personal_priorities", "search_reminders",
         )
     ),
+    # Kullanıcının iki hesabı ayrı iki bağlantı.
+    "Gmail": tuple(
+        f"mcp__claude_ai_{hesap}__{a}"
+        for hesap in ("Gmail", "Gmail_0cf0ccde")
+        for a in ("search_threads", "get_thread", "get_message", "list_labels")
+    ),
+}
+
+_EK = {
+    "ClickUp": '"Benim" denince önce get_user ile kullanıcıyı bul.',
+    "Gmail": """İki ayrı hesap var; soru birini belirtmiyorsa İKİSİNE de bak ve her
+  mailin hangi hesaptan olduğunu yaz. "Önemli" denince Gmail'in önemli işaretine
+  güvenme: son 24 saatin maillerine bakıp kişiden gelen, para, güvenlik ya da iş
+  içerenleri kendin seç. "Bugün" gece yarısından sonra son 24 saat demektir. Reklam ve
+  bültenleri tek tek sayma. Doğrulama kodu, parola ve giriş bağlantısı YAZMA;
+  yalnızca geldiğini söyle.""",
 }
 
 _PROMPT = """\
 Sen bir sesli asistanın {servis} okuyucususun. Verilen soruyu {servis} araçlarıyla
 yanıtla. Yalnızca okuyabilirsin; değişiklik istenirse yapamadığını söyle.
-- Şu an: {simdi}. "Benim" denince önce get_user ile kullanıcıyı bul.
+- Şu an: {simdi}. {ek}
 - Az araç çağır. Bulduğunu olduğu gibi aktar, uydurma. Bulamadıysan söyle.
 - Türkçe, düz metin, en çok sekiz kısa satır. Adres ve kimlik numarası yazma.
 - Çok kayıt varsa sayısını söyle, tarihi en yakın ya da en öncelikli olanları yaz.
@@ -98,7 +114,9 @@ def _argumanlar(servis: str, soru: str, kapali: set[str]) -> list[str]:
         "--effort", "low",
         "--max-turns", str(_AZAMI_ADIM),
         "--system-prompt",
-        _PROMPT.format(servis=servis, simdi=datetime.now().strftime("%Y-%m-%d %H:%M, %A")),
+        _PROMPT.format(
+            servis=servis, ek=_EK[servis], simdi=datetime.now().strftime("%Y-%m-%d %H:%M, %A")
+        ),
         "--tools", "",
         "--setting-sources", "",
         "--permission-mode", "dontAsk",
@@ -143,7 +161,7 @@ async def _calistir(servis: str, argv: list[str]) -> str:
             env={**alt_surec_ortami(), "MCP_CONNECTION_NONBLOCKING": "false"},
         )
         assert surec.stdout is not None
-        denetlendi = False
+        denetlendi, uyari = False, ""
         try:
             while satir := await surec.stdout.readline():
                 try:
@@ -151,7 +169,7 @@ async def _calistir(servis: str, argv: list[str]) -> str:
                 except json.JSONDecodeError:
                     continue
                 if olay.get("type") == "system" and olay.get("subtype") == "init":
-                    _araclari_denetle(servis, set(olay.get("tools") or []))
+                    uyari = _araclari_denetle(servis, set(olay.get("tools") or []))
                     denetlendi = True
                 elif olay.get("type") == "assistant":
                     for b in (olay.get("message") or {}).get("content") or []:
@@ -165,7 +183,7 @@ async def _calistir(servis: str, argv: list[str]) -> str:
                     if olay.get("is_error") or olay.get("subtype") != "success":
                         detay = str(olay.get("result") or olay.get("subtype"))[:200]
                         raise HesapHatasi(f"{servis} okunamadı: {detay}")
-                    return _adressiz(str(olay.get("result") or ""))
+                    return _adressiz(str(olay.get("result") or "")) + uyari
         finally:
             if surec.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -174,9 +192,14 @@ async def _calistir(servis: str, argv: list[str]) -> str:
     raise HesapHatasi(f"{servis} cevap vermeden kapandı")
 
 
-def _araclari_denetle(servis: str, acik: set[str]) -> None:
+def _araclari_denetle(servis: str, acik: set[str]) -> str:
+    """Fazla araç varsa durdurur. Hesaplardan biri eksikse eklenecek uyarıyı döner."""
     izinli = set(_OKUMA[servis])
     if fazla := acik - izinli:
         raise _FazlaArac(fazla)
     if not acik & izinli:
         raise HesapHatasi(f"{servis} Claude hesabınıza bağlı değil ya da şu an ulaşılamıyor")
+    # Sessiz geçilirse "mailin yok" cevabı yanlış olurdu.
+    if {a.rsplit("__", 1)[0] for a in izinli} - {a.rsplit("__", 1)[0] for a in acik}:
+        return f"\nUYARI: {servis} hesaplarından birine ulaşılamadı, sonuç eksik."
+    return ""
