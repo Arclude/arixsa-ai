@@ -10,32 +10,34 @@ use std::time::{Duration, Instant};
 
 use iced::futures::channel::oneshot;
 use iced::widget::{
-    button, column, container, operation, row, scrollable, space, stack, text, text_editor,
-    tooltip,
+    button, column, container, hover, mouse_area, opaque, operation, responsive, row, scrollable,
+    space, stack, text, text_editor, tooltip,
 };
-use iced::{Alignment, Border, Color, Element, Fill, Font, Task, border, keyboard};
+use iced::{Alignment, Border, Color, Element, Fill, Font, Padding, Task, border, keyboard};
 
-use crate::git::{self, Commit, Dosya, Durum, Satir, Secim, Tur};
-use crate::kullanim::simdi;
+use crate::git::{self, Commit, CommitDosyasi, Dosya, Durum, Satir, Secim, Tur};
+use crate::grafik::{self, Grafik, ad_ve_klasor};
 use crate::pencere::{duz_dugme, ince_kaydirma, kisalt, sigdir};
 use crate::serit::ipucu_yonlu;
-use crate::simge::{Simge, renkli};
+use crate::simge::{Simge, dosya_simgesi, renkli};
 use crate::tema;
 
 /// Commit mesajı kutusunun kimliği (klavye odağı için).
 pub const MESAJ: &str = "commit-mesaji";
 const FARK: &str = "fark";
 const YENILEME: Duration = Duration::from_secs(2);
-/// Listede en çok bu kadar dosya çizilir.
-const EN_COK: usize = 300;
+const DOSYA_SATIRI: f32 = 30.0;
+/// "Commit edildi." gibi bildirimler bu kadar durur; hatalar sonraki işleme kadar kalır.
+const BILDIRIM: Duration = Duration::from_secs(4);
 const SATIR: f32 = 19.0;
 const MONO: Font = Font::with_name("IBM Plex Mono");
 const MONO_PUNTO: f32 = 13.0;
 
 #[derive(Clone, PartialEq, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Neyin {
     Dosya(PathBuf),
-    Commit(String, String),
+    Commit(Commit, CommitDosyasi),
 }
 
 struct Fark {
@@ -66,7 +68,7 @@ impl Is {
             Is::Commit => ("Commit ediliyor…", "Commit edildi."),
             Is::Gonderme => ("Gönderiliyor…", "Gönderildi."),
             Is::Cekme => ("Çekiliyor…", "Çekildi."),
-            Is::Getirme => ("Denetleniyor…", "Uzak depo denetlendi."),
+            Is::Getirme => ("Uzak depoya bakılıyor…", "Uzak depoya bakıldı."),
             Is::DalDegistirme => ("Dal değiştiriliyor…", "Dal değişti."),
         }
     }
@@ -74,13 +76,23 @@ impl Is {
 
 #[derive(Clone, Debug)]
 pub enum Mesaj {
-    Gecmis(bool),
+    GrafikAc,
+    Grafik(grafik::Mesaj),
+    /// Okumayı beklemeden şimdi yapar.
+    Tazele,
     Geldi(PathBuf, Result<Option<Durum>, String>),
-    Commitler(PathBuf, Result<Vec<Commit>, String>),
     FarkAc(Neyin),
     FarkGeldi(Neyin, Result<Vec<Satir>, String>),
     FarkKapat,
     FarkKaydi(f32, f32),
+    /// Açık dosya farkından listedeki komşusuna.
+    Gez(isize),
+    AcigiIsaretle,
+    ListeKaydi(f32),
+    /// Sağ tık menüsü.
+    DosyaMenusu(Option<PathBuf>),
+    Kopyala(String),
+    KlasordeGoster(PathBuf),
     Isaretle(PathBuf),
     HepsiniIsaretle,
     /// Geri almadan önce satırda onay sorulur.
@@ -102,13 +114,14 @@ pub struct Kaynak {
     hata: Option<String>,
     okunuyor: bool,
     son: Option<Instant>,
-    gecmis: bool,
-    commitler: Vec<Commit>,
+    grafik: Option<Grafik>,
+    kayma: f32,
+    dosya_menusu: Option<PathBuf>,
     mesaj: text_editor::Content,
     /// Başka depoya geçince yarım kalan commit mesajları.
     taslaklar: HashMap<PathBuf, String>,
     mesgul: Option<Is>,
-    sonuc: Option<Result<&'static str, String>>,
+    sonuc: Option<(Result<&'static str, String>, Instant)>,
     geri_sorulan: Option<PathBuf>,
     fark: Option<Fark>,
 }
@@ -128,12 +141,28 @@ impl Kaynak {
         self.durum.as_ref().map_or(0, |d| d.dosyalar.len())
     }
 
-    pub fn fark_acik(&self) -> bool {
-        self.fark.is_some()
+    /// Terminalin önünde fark ya da grafik var.
+    pub fn ekran_acik(&self) -> bool {
+        self.fark.is_some() || self.grafik.is_some()
+    }
+
+    pub fn ekrani_kapat(&mut self) {
+        (self.fark, self.grafik, self.dosya_menusu) = (None, None, None);
+    }
+
+    /// Esc: en üstte ne açıksa onu kapatır.
+    pub fn bir_geri(&mut self) {
+        if self.dosya_menusu.take().is_none()
+            && self.fark.take().is_none()
+            && !self.grafik.as_mut().is_some_and(Grafik::karti_kapat)
+        {
+            self.grafik = None;
+        }
     }
 
     /// Panel açıkken saniyede bir çağrılır; terminalin klasörü değiştiyse hemen okur.
     pub fn yokla(&mut self, dizin: Option<PathBuf>) -> Task<Mesaj> {
+        self.sonuc.take_if(|(s, t)| s.is_ok() && t.elapsed() > BILDIRIM);
         if self.mesgul.is_some() {
             return Task::none();
         }
@@ -191,21 +220,10 @@ impl Kaynak {
         arkada(
             move || match (dosya, n) {
                 (Some(f), _) => git::dosya_farki(&d, &f),
-                (None, Neyin::Commit(no, _)) => git::commit_farki(&d.kok, &no),
+                (None, Neyin::Commit(c, f)) => git::commit_farki(&d.kok, &c.no, &f),
                 _ => Ok(Vec::new()),
             },
             move |s| Mesaj::FarkGeldi(neyin.clone(), s),
-        )
-    }
-
-    fn commitleri_oku(&self) -> Task<Mesaj> {
-        let Some(k) = self.kok().map(Path::to_owned) else { return Task::none() };
-        arkada(
-            {
-                let k = k.clone();
-                move || git::gecmis(&k)
-            },
-            move |s| Mesaj::Commitler(k.clone(), s),
         )
     }
 
@@ -217,15 +235,15 @@ impl Kaynak {
             }
             let t = kok.and_then(|k| self.taslaklar.remove(&k)).unwrap_or_default();
             self.mesaj = text_editor::Content::with_text(&t);
-            self.commitler.clear();
-            self.fark = None;
+            self.ekrani_kapat();
+            self.kayma = 0.0;
             self.sonuc = None;
             self.geri_sorulan = None;
         }
         self.durum = yeni;
         let mut v = Vec::new();
-        if self.gecmis {
-            v.push(self.commitleri_oku());
+        if let (Some(g), Some(d)) = (&mut self.grafik, &self.durum) {
+            v.push(g.tazele(d).map(Mesaj::Grafik));
         }
         // Açık dosyanın farkı da tazelenir: durum harfi aynı kalsa da içerik değişebilir.
         if let Some(Fark { neyin: n @ Neyin::Dosya(_), .. }) = &self.fark {
@@ -236,10 +254,29 @@ impl Kaynak {
 
     pub fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
         match m {
-            Mesaj::Gecmis(g) => {
-                self.gecmis = g;
-                if g {
-                    return self.commitleri_oku();
+            Mesaj::GrafikAc => {
+                self.fark = None;
+                if self.grafik.take().is_none()
+                    && let Some(d) = &self.durum
+                {
+                    let (g, t) = Grafik::ac(d);
+                    self.grafik = Some(g);
+                    return t.map(Mesaj::Grafik);
+                }
+            }
+            Mesaj::Grafik(grafik::Mesaj::Kapat) => self.grafik = None,
+            Mesaj::Grafik(grafik::Mesaj::DosyaAc(c, f)) => {
+                return self.isle(Mesaj::FarkAc(Neyin::Commit(c, f)));
+            }
+            Mesaj::Grafik(m) => {
+                if let Some(g) = &mut self.grafik {
+                    return g.isle(m).map(Mesaj::Grafik);
+                }
+            }
+            Mesaj::Tazele => {
+                self.sonuc = None;
+                if !self.okunuyor && self.mesgul.is_none() {
+                    return self.oku();
                 }
             }
             Mesaj::Geldi(d, s) => {
@@ -257,14 +294,9 @@ impl Kaynak {
                     Err(h) => self.hata = Some(h),
                 }
             }
-            Mesaj::Commitler(k, s) => {
-                if self.kok() == Some(&k) {
-                    // Henüz commit yoksa git hata verir; liste boş kalır.
-                    self.commitler = s.unwrap_or_default();
-                }
-            }
             Mesaj::FarkAc(n) => {
                 self.geri_sorulan = None;
+                self.dosya_menusu = None;
                 self.fark = Some(Fark {
                     neyin: n.clone(),
                     satirlar: Vec::new(),
@@ -281,11 +313,14 @@ impl Kaynak {
                         vec![Satir { tur: Tur::Not, eski: None, yeni: None, metin: h }]
                     });
                     // Tek dosyanın adı zaten başlıkta yazıyor.
-                    if matches!(n, Neyin::Dosya(_)) {
-                        f.satirlar.retain(|s| s.tur != Tur::Dosya);
-                    }
+                    f.satirlar.retain(|s| s.tur != Tur::Dosya);
                     if f.satirlar.is_empty() {
-                        let metin = "İçerikte fark yok".into();
+                        let metin = match &n {
+                            Neyin::Commit(_, CommitDosyasi { eski: Some(e), .. }) => {
+                                format!("Yalnızca adı değişti, eskisi: {}", e.display())
+                            }
+                            _ => "İçerikte fark yok".into(),
+                        };
                         f.satirlar.push(Satir { tur: Tur::Not, eski: None, yeni: None, metin });
                     }
                     f.en = f.satirlar.iter().map(|s| s.metin.chars().count()).max().unwrap_or(0);
@@ -297,6 +332,36 @@ impl Kaynak {
                     (f.kayma, f.boy) = (y, boy);
                 }
             }
+            Mesaj::Gez(n) => {
+                let (Some(Fark { neyin: Neyin::Dosya(y), .. }), Some(d)) = (&self.fark, &self.durum)
+                else {
+                    return Task::none();
+                };
+                let sira = d.dosyalar.iter().position(|f| f.yol == *y).unwrap_or(0);
+                if let Some(f) = sira.checked_add_signed(n).and_then(|i| d.dosyalar.get(i)) {
+                    return self.isle(Mesaj::FarkAc(Neyin::Dosya(f.yol.clone())));
+                }
+            }
+            Mesaj::AcigiIsaretle => {
+                if let Some(Fark { neyin: Neyin::Dosya(y), .. }) = &self.fark {
+                    return self.isle(Mesaj::Isaretle(y.clone()));
+                }
+            }
+            Mesaj::ListeKaydi(y) => {
+                if y != self.kayma {
+                    self.dosya_menusu = None;
+                }
+                self.kayma = y;
+            }
+            Mesaj::DosyaMenusu(y) => self.dosya_menusu = y,
+            Mesaj::Kopyala(s) => {
+                self.dosya_menusu = None;
+                return iced::clipboard::write(s);
+            }
+            Mesaj::KlasordeGoster(yol) => {
+                self.dosya_menusu = None;
+                std::thread::spawn(move || git::klasorde_goster(&yol));
+            }
             Mesaj::Isaretle(y) => {
                 let (Some(d), Some(f)) = (self.durum.as_ref(), self.dosya(&y).cloned()) else {
                     return Task::none();
@@ -305,6 +370,7 @@ impl Kaynak {
                     return Task::none();
                 }
                 let (kok, var) = (d.kok.clone(), d.commit_var);
+                self.dosya_menusu = None;
                 return self.yap(Is::Hazirlama, move || {
                     if f.secim() == Secim::Tam {
                         let mut v = vec![f.yol.as_path()];
@@ -335,7 +401,7 @@ impl Kaynak {
                     }
                 });
             }
-            Mesaj::GeriSor(y) => self.geri_sorulan = y,
+            Mesaj::GeriSor(y) => (self.geri_sorulan, self.dosya_menusu) = (y, None),
             Mesaj::GeriAl(y) => {
                 let (Some(kok), Some(f)) = (self.kok().map(Path::to_owned), self.dosya(&y).cloned())
                 else {
@@ -375,8 +441,8 @@ impl Kaynak {
                 let yazi = is.yazi().1;
                 self.sonuc = match s {
                     Ok(()) if yazi.is_empty() => None,
-                    Ok(()) => Some(Ok(yazi)),
-                    Err(h) => Some(Err(h)),
+                    Ok(()) => Some((Ok(yazi), Instant::now())),
+                    Err(h) => Some((Err(h), Instant::now())),
                 };
                 return self.oku();
             }
@@ -417,77 +483,110 @@ impl Kaynak {
         let mut c = column![
             container(self.baslik(d, en)).padding([6, 8]),
             cizgi(),
-            self.gecmis_dugmesi(),
+            self.grafik_dugmesi(),
             cizgi(),
         ];
         if let Some(h) = &self.hata {
             c = c.push(container(not(h, tema::KIRMIZI)).padding([6, 0]));
         }
-        if self.gecmis {
-            return c.push(container(self.gecmis_listesi(en)).padding([6, 8]).height(Fill)).into();
-        }
         c = c.push(container(self.commit_kutusu(d)).padding([10, 8])).push(cizgi());
-        if d.dosyalar.is_empty() {
+        let liste = if d.dosyalar.is_empty() {
             let dal = d.dal.as_ref().map(|a| format!("{} dalında", kisalt(a, 32)));
-            return c
-                .push(ortada(Some(Simge::Tamam), "Değişiklik yok", dal.unwrap_or_default()))
-                .into();
-        }
-        c.push(container(self.dosya_listesi(d, en)).padding([6, 8]).height(Fill)).into()
+            ortada(Some(Simge::Tamam), "Değişiklik yok", dal.unwrap_or_default())
+        } else {
+            self.dosya_listesi(d, en)
+        };
+        c.push(stack![liste].push(self.bildirim()).width(Fill).height(Fill)).into()
     }
 
-    /// Solda dal ve depo adı, sağda çekme ve denetleme.
+    /// Süren iş ya da kısa sonuç; listenin üstünde durur, yerini kaydırmaz.
+    fn bildirim(&self) -> Option<Element<'_, Mesaj>> {
+        let (m, renk) = match (&self.mesgul, &self.sonuc) {
+            (Some(Is::Cekme | Is::Getirme | Is::DalDegistirme), _) => {
+                (self.mesgul?.yazi().0, tema::SOLUK_ACIK)
+            }
+            (None, Some((Ok(m), _))) => (*m, tema::YESIL),
+            _ => return None,
+        };
+        let kutu = container(
+            row![isaret(renk), text(m).size(12)].spacing(7).align_y(Alignment::Center),
+        )
+        .width(Fill)
+        .padding([6, 10])
+        .style(|_| {
+            container::Style::from(tema::KADEME)
+                .border(border::rounded(8).color(tema::TEL_PARLAK).width(1))
+        });
+        Some(container(kutu).padding([6, 8]).into())
+    }
+
+    /// Solda dal, uzaktan farkı; sağda uzağa bakma, çekme ve yenileme.
     fn baslik<'a>(&'a self, d: &'a Durum, en: f32) -> Element<'a, Mesaj> {
         let bos = self.mesgul.is_none();
-        let depo = d.kok.file_name().map_or("/".into(), |a| a.to_string_lossy());
         let dal = d.dal.as_deref().unwrap_or("dala bağlı değil");
         let cek_ipucu = match (&d.ust, d.ileri, d.geri) {
-            (None, ..) => "Bu dal uzak depoya bağlı değil",
-            (_, 1.., 1..) => "İki taraf da ilerlemiş, terminalde birleştirin",
-            _ => "Uzaktakileri çek",
+            (None, ..) => "Bu dal uzak depoya bağlı değil".into(),
+            (_, 1.., 1..) => "İki taraf da ilerlemiş, terminalde birleştirin".into(),
+            (.., 0) => "Uzaktakileri çek".into(),
+            (.., n) => format!("Uzaktaki {n} commit'i çek"),
         };
         let cekilir = bos && d.ust.is_some() && !(d.ileri > 0 && d.geri > 0);
-        // Dal ve depo adı yeri paylaşır; hangi depoda çalışıldığı hep görünür.
-        let yer = en - 130.0;
-        let depo = sigdir(&depo, (yer * 0.4).max(yer - dal.chars().count() as f32 * 7.0), 12.0);
-        let dal = sigdir(dal, yer - depo.chars().count() as f32 * 6.5, 13.0);
+        let sayac = |im, n: u32| {
+            (n > 0).then(|| {
+                container(
+                    row![renkli(im, 10.0, tema::SOLUK_ACIK), text(n).size(11).color(tema::SOLUK_ACIK)]
+                        .spacing(1)
+                        .align_y(Alignment::Center),
+                )
+                .padding([1, 4])
+                .style(|_| {
+                    container::Style::default().border(border::rounded(5).color(tema::TEL).width(1))
+                })
+            })
+        };
+        let sayac_yeri = [d.ileri, d.geri].iter().filter(|n| **n > 0).count() as f32 * 30.0;
         let hap = container(
-            row![renkli(Simge::Dal, 12.0, tema::METIN), text(dal).size(13).wrapping(text::Wrapping::None)]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                renkli(Simge::Depo, 13.0, tema::SOLUK_ACIK),
+                text(sigdir(dal, en - 140.0 - sayac_yeri, 13.0)).size(13).wrapping(text::Wrapping::None)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         )
         .padding([4, 9])
         .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(8)));
-        let adlar = row![
-            hap,
-            text(depo).size(12).color(tema::SOLUK_ACIK).wrapping(text::Wrapping::None),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        let sol = row![hap]
+            .push(sayac(Simge::Yukari, d.ileri))
+            .push(sayac(Simge::Asagi, d.geri))
+            .spacing(5)
+            .align_y(Alignment::Center);
         row![
             container(ipucu_yonlu(
-                adlar.into(),
+                sol.into(),
                 text(d.kok.to_string_lossy()).size(12).into(),
                 tooltip::Position::Bottom,
             ))
             .width(Fill)
             .clip(true),
+            kucuk_dugme(
+                Simge::Bulut,
+                "Uzak depoda yenilik var mı bak".into(),
+                (bos && d.uzak_var).then_some(Mesaj::Getir)
+            ),
             kucuk_dugme(Simge::Indir, cek_ipucu, cekilir.then_some(Mesaj::Cek)),
-            kucuk_dugme(Simge::Yenile, "Uzak depoda yenilik var mı bak", (bos && d.uzak_var).then_some(Mesaj::Getir)),
+            kucuk_dugme(Simge::Yenile, "Yenile".into(), bos.then_some(Mesaj::Tazele)),
         ]
         .align_y(Alignment::Center)
         .into()
     }
 
-    /// Geçmişi açıp kapatan satır.
-    fn gecmis_dugmesi(&self) -> Element<'_, Mesaj> {
-        let acik = self.gecmis;
-        let ok = if acik { Simge::Asagi } else { Simge::Sag };
+    fn grafik_dugmesi(&self) -> Element<'_, Mesaj> {
+        let acik = self.grafik.is_some();
         button(
             row![
-                renkli(Simge::Commit, 14.0, tema::SOLUK_ACIK),
-                text("Commit geçmişi").size(13).width(Fill),
-                renkli(ok, 12.0, tema::SOLUK_ACIK),
+                renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK),
+                text("Commit grafiği").size(13).width(Fill),
+                renkli(Simge::Sag, 13.0, tema::SOLUK),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -495,7 +594,7 @@ impl Kaynak {
         .width(Fill)
         .padding([8, 14])
         .style(move |_, d| button::Style { border: Border::default(), ..duz_dugme(acik, d) })
-        .on_press(Mesaj::Gecmis(!acik))
+        .on_press(Mesaj::GrafikAc)
         .into()
     }
 
@@ -506,7 +605,7 @@ impl Kaynak {
             .size(13)
             .height(92)
             // Alttaki boşluk kısayol yazısının yeri.
-            .padding(iced::Padding { top: 10.0, right: 12.0, bottom: 30.0, left: 12.0 })
+            .padding(Padding { top: 10.0, right: 12.0, bottom: 30.0, left: 12.0 })
             .on_action(Mesaj::Yaz)
             .key_binding(|k| {
                 let enter = k.key == keyboard::Key::Named(keyboard::key::Named::Enter);
@@ -533,22 +632,22 @@ impl Kaynak {
         let engel = self.commit_engeli();
         let hazir = d.dosyalar.iter().filter(|f| f.secim() != Secim::Yok).count();
         let commit = genis_dugme(
-            if hazir > 0 { format!("Commit ({hazir})") } else { "Commit".into() },
+            if self.mesgul == Some(Is::Commit) { Is::Commit.yazi().0 } else { "Commit" },
             true,
             engel.is_none().then_some(Mesaj::Commit),
         );
         let (gonder_ad, gonder_ipucu, olur) = match (&d.ust, &d.dal) {
-            _ if !d.uzak_var => ("Gönder".into(), "Bu deponun bağlı olduğu bir uzak depo yok", false),
-            (_, None) => ("Gönder".into(), "Bir dalda değilsiniz", false),
+            _ if !d.uzak_var => ("Gönder", "Bu deponun bağlı olduğu bir uzak depo yok", false),
+            (_, None) => ("Gönder", "Bir dalda değilsiniz", false),
             (None, _) => {
-                ("Dalı yayınla".into(), "Dalı uzak depoda oluşturup commitleri gönderir", d.commit_var)
+                ("Dalı yayınla", "Dalı uzak depoda oluşturup commitleri gönderir", d.commit_var)
             }
-            _ if d.geri > 0 => ("Gönder".into(), "Önce uzaktakileri çekin", false),
-            _ if d.ileri == 0 => ("Gönder".into(), "Gönderilecek commit yok", false),
-            _ => (format!("Gönder ({})", d.ileri), "Commitleri uzak depoya gönderir", true),
+            _ if d.geri > 0 => ("Gönder", "Önce uzaktakileri çekin", false),
+            _ if d.ileri == 0 => ("Gönder", "Gönderilecek commit yok", false),
+            _ => ("Gönder", "Commitleri uzak depoya gönderir", true),
         };
         let gonder = genis_dugme(
-            gonder_ad,
+            if self.mesgul == Some(Is::Gonderme) { Is::Gonderme.yazi().0 } else { gonder_ad },
             false,
             (olur && self.mesgul.is_none()).then_some(Mesaj::Gonder),
         );
@@ -556,9 +655,12 @@ impl Kaynak {
             container(ipucu_yonlu(e, text(s).size(12).into(), tooltip::Position::FollowCursor))
                 .width(Fill)
         };
+        let harf = self.mesaj.text().trim_end().chars().count();
+        let alt_yazi =
+            if harf > 0 { format!("{harf} harf") } else { "Ctrl+Enter ile commit".into() };
         let kutu = stack![
             kutu,
-            container(text("Ctrl+Enter ile commit").size(12).color(tema::SOLUK))
+            container(text(alt_yazi).size(12).color(tema::SOLUK))
                 .padding([8, 12])
                 .align_bottom(Fill),
         ]
@@ -567,18 +669,13 @@ impl Kaynak {
             0 => (tema::SOLUK, "İşaretli dosya yok".to_owned()),
             n => (tema::YESIL, format!("{n} dosya işaretli")),
         };
-        let uzak = match (&d.ust, d.ileri, d.geri) {
-            _ if !d.uzak_var => "Uzak depo yok".into(),
-            (None, ..) => "Uzakta yok".into(),
-            (_, 0, 0) => "Uzakla eşit".into(),
-            (_, i, 0) => format!("{i} commit önde"),
-            (_, 0, g) => format!("{g} commit geride"),
-            (_, i, g) => format!("{i} önde, {g} geride"),
+        let uzak = match &d.ust {
+            Some(u) => kisalt(u, 22),
+            None if d.uzak_var => "Uzakta yok".into(),
+            None => "Uzak depo yok".into(),
         };
         let durum = row![
-            container(space()).width(6).height(6).style(move |_| {
-                container::Style::from(renk).border(border::rounded(3))
-            }),
+            isaret(renk),
             text(durum).size(12).width(Fill),
             text(uzak).size(12).color(tema::SOLUK_ACIK),
         ]
@@ -592,51 +689,122 @@ impl Kaynak {
                 .spacing(6),
         ]
         .spacing(8);
-        if d.ileri > 0 && d.geri > 0 {
-            let m = format!("Uzak depoda {} yeni commit var, siz de {} commit öndesiniz. Terminalde birleştirin.", d.geri, d.ileri);
-            c = c.push(not(m, tema::KEHRIBAR));
-        } else if d.geri > 0 {
-            c = c.push(not(format!("Uzak depoda {} yeni commit var.", d.geri), tema::KEHRIBAR));
+        // Hata, sonraki işleme kadar okunabilsin diye yerinde durur.
+        if let Some((Err(h), _)) = &self.sonuc {
+            let kutu = scrollable(not(h, tema::KIRMIZI)).style(|_, d| ince_kaydirma(d));
+            c = c.push(container(kutu).max_height(110));
         }
-        match (&self.mesgul, &self.sonuc) {
-            (Some(is), _) if !is.yazi().0.is_empty() => c.push(not(is.yazi().0, tema::SOLUK_ACIK)),
-            (_, Some(Ok(m))) => c.push(not(*m, tema::YESIL)),
-            (_, Some(Err(h))) => c.push(
-                container(
-                    scrollable(not(h, tema::KIRMIZI)).style(|_, d| ince_kaydirma(d)),
-                )
-                .max_height(110),
-            ),
-            _ => c,
-        }
-        .into()
+        c.into()
     }
 
     fn dosya_listesi<'a>(&'a self, d: &'a Durum, en: f32) -> Element<'a, Mesaj> {
         let bos = self.mesgul.is_none();
-        let hazir = d.dosyalar.iter().filter(|f| f.secim() != Secim::Yok).count();
-        let genel = if hepsi_hazir(d) {
-            Secim::Tam
-        } else if hazir > 0 {
-            Secim::Kismi
-        } else {
-            Secim::Yok
+        let hazir = d.dosyalar.iter().any(|f| f.secim() != Secim::Yok);
+        let genel = match (hepsi_hazir(d), hazir) {
+            (true, _) => Secim::Tam,
+            (_, true) => Secim::Kismi,
+            _ => Secim::Yok,
         };
+        let sayi = container(text(d.dosyalar.len()).size(11).color(tema::SOLUK_ACIK))
+            .padding([1, 6])
+            .style(|_| container::Style::default().border(border::rounded(8).color(tema::TEL).width(1)));
         let ust = row![
+            text("Değişiklikler").size(12).color(tema::SOLUK_ACIK),
+            sayi,
+            space::horizontal(),
+            text("Tümü").size(12).color(tema::SOLUK_ACIK),
             onay_kutusu(genel, bos.then_some(Mesaj::HepsiniIsaretle)),
-            text(format!("{} dosya", d.dosyalar.len())).size(12).color(tema::SOLUK_ACIK),
         ]
-        .spacing(2)
+        .spacing(7)
         .align_y(Alignment::Center);
-        let satirlar = d.dosyalar.iter().take(EN_COK).map(|f| self.dosya_satiri(f, en, bos));
-        let mut liste = column(satirlar).spacing(1);
-        if d.dosyalar.len() > EN_COK {
-            liste = liste.push(not(
-                format!("{} dosya daha var, ilk {EN_COK} tanesi gösteriliyor.", d.dosyalar.len() - EN_COK),
-                tema::SOLUK_ACIK,
-            ));
+        let ayrildi = (d.ileri > 0 && d.geri > 0).then(|| {
+            container(
+                row![
+                    renkli(Simge::Uyari, 13.0, tema::KEHRIBAR),
+                    text("Uzak dalla ayrışmış, terminalde birleştirin").size(12),
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([5, 8])
+            .style(|_| container::Style::from(tema::KADEME).border(border::rounded(7)))
+        });
+        column![]
+            .push(ayrildi)
+            .push(container(ust).padding(Padding { left: 6.0, ..Padding::ZERO }))
+            .push(responsive(move |b| self.dosyalar(d, en, b.height)))
+            .spacing(2)
+            .padding([6, 8])
+            .into()
+    }
+
+    fn dosyalar<'a>(&'a self, d: &'a Durum, en: f32, boy: f32) -> Element<'a, Mesaj> {
+        let bos = self.mesgul.is_none();
+        let aralik = gorunen(d.dosyalar.len(), self.kayma, boy, DOSYA_SATIRI);
+        let bosluk = |n: usize| space().height(n as f32 * DOSYA_SATIRI);
+        let satirlar = column![bosluk(aralik.start)]
+            .extend(d.dosyalar[aralik.clone()].iter().map(|f| self.dosya_satiri(f, en, bos)))
+            .push(bosluk(d.dosyalar.len() - aralik.end));
+        let menu = self.dosya_menusu.as_ref().and_then(|y| {
+            let i = d.dosyalar.iter().position(|f| f.yol == *y)?;
+            Some(self.menu(&d.kok, &d.dosyalar[i], i as f32 * DOSYA_SATIRI - self.kayma, boy, bos))
+        });
+        let liste = scrollable(satirlar)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4).margin(1),
+            ))
+            .style(|_, d| ince_kaydirma(d))
+            .on_scroll(|v| Mesaj::ListeKaydi(v.absolute_offset().y))
+            .width(Fill)
+            .height(Fill);
+        stack![liste].push(menu).into()
+    }
+
+    /// Satırın altında, sığmazsa üstünde açılan sağ tık menüsü.
+    fn menu<'a>(&'a self, kok: &Path, f: &Dosya, ust: f32, boy: f32, bos: bool) -> Element<'a, Mesaj> {
+        let yol = f.yol.to_string_lossy().into_owned();
+        let tam = kok.join(&f.yol);
+        let mut o: Vec<(&str, Option<Mesaj>)> =
+            vec![("Farkı aç", Some(Mesaj::FarkAc(Neyin::Dosya(f.yol.clone()))))];
+        if !f.cakisma && !f.ic_depo() {
+            let ad = if f.secim() == Secim::Tam { "İşareti kaldır" } else { "Commit için işaretle" };
+            o.push((ad, bos.then(|| Mesaj::Isaretle(f.yol.clone()))));
+            if f.calisma != ' ' {
+                o.push(("Değişikliği geri al", bos.then(|| Mesaj::GeriSor(Some(f.yol.clone())))));
+            }
         }
-        column![ust, kaydir(liste)].spacing(2).into()
+        o.push(("Yolu kopyala", Some(Mesaj::Kopyala(yol))));
+        o.push(("Tam yolu kopyala", Some(Mesaj::Kopyala(tam.to_string_lossy().into_owned()))));
+        if f.harf() != 'S' {
+            o.push(("Klasörde göster", Some(Mesaj::KlasordeGoster(tam))));
+        }
+        let kutu_boy = o.len() as f32 * 27.0 + 10.0;
+        let y = if ust + DOSYA_SATIRI + kutu_boy <= boy { ust + DOSYA_SATIRI } else { ust - kutu_boy };
+        let kutu = container(column(o.into_iter().map(|(ad, m)| {
+            button(text(ad).size(13)).width(Fill).height(27).padding([4, 10])
+                .style(|_, d| button::Style {
+                    background: (d == button::Status::Hovered).then_some(tema::KADEME_UST.into()),
+                    ..duz_dugme(false, d)
+                })
+                .on_press_maybe(m)
+                .into()
+        })))
+        .padding(4)
+        .width(190)
+        .style(|_| {
+            container::Style::from(tema::KADEME)
+                .border(border::rounded(8).color(tema::TEL_PARLAK).width(1))
+        });
+        let yer = container(opaque(kutu))
+            .padding(Padding { top: y.clamp(0.0, (boy - kutu_boy).max(0.0)), left: 40.0, ..Padding::ZERO })
+            .width(Fill)
+            .height(Fill);
+        opaque(
+            mouse_area(yer)
+                .on_press(Mesaj::DosyaMenusu(None))
+                .on_right_press(Mesaj::DosyaMenusu(None)),
+        )
     }
 
     fn dosya_satiri<'a>(&'a self, f: &'a Dosya, en: f32, bos: bool) -> Element<'a, Mesaj> {
@@ -657,30 +825,22 @@ impl Kaynak {
                 ]
                 .align_y(Alignment::Center),
             )
-            .padding(iced::Padding { left: 10.0, ..iced::Padding::ZERO })
-            .center_y(28)
+            .padding(Padding { left: 10.0, ..Padding::ZERO })
+            .center_y(DOSYA_SATIRI)
             .style(|_| {
                 container::Style::default().background(tema::KADEME).border(border::rounded(6))
             })
             .into();
         }
-        let yol = f.yol.to_string_lossy();
-        let ad = yol.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
-        let klasor = f.yol.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let yer = en - 106.0;
-        let ad = sigdir(&ad, yer, 13.0);
-        let kalan = yer - ad.chars().count() as f32 * 7.2 - 8.0;
-        let secili = matches!(&self.fark, Some(Fark { neyin: Neyin::Dosya(y), .. }) if *y == f.yol);
-        let renk = match f.harf() {
-            '!' => tema::KEHRIBAR,
-            'Y' => tema::YESIL,
-            'S' => tema::KIRMIZI,
-            _ => tema::SOLUK_ACIK,
-        };
-        let geri = (bos && f.calisma != ' ' && !f.cakisma && !f.ic_depo())
-            .then(|| Mesaj::GeriSor(Some(f.yol.clone())));
+        let (ad, klasor) = ad_ve_klasor(&f.yol);
+        let yer = en - 90.0 - if f.cakisma { 60.0 } else { 0.0 };
+        let kisa = sigdir(&ad, yer, 13.0);
+        let kalan = yer - kisa.chars().count() as f32 * 7.2 - 8.0;
+        let secili = matches!(&self.fark, Some(Fark { neyin: Neyin::Dosya(y), .. }) if *y == f.yol)
+            || self.dosya_menusu.as_ref() == Some(&f.yol);
+        let renk = harf_rengi(f.harf());
         let isim = button(
-            row![text(ad).size(13).wrapping(text::Wrapping::None)]
+            row![dosya_simgesi(&ad, 16.0), text(kisa).size(13).wrapping(text::Wrapping::None)]
                 .push((kalan > 30.0).then(|| {
                     text(sigdir(&klasor, kalan, 12.0))
                         .size(12)
@@ -692,84 +852,90 @@ impl Kaynak {
         )
         .width(Fill)
         .padding([5, 4])
-        .style(|_, d| button::Style { background: None, ..duz_dugme(false, d) })
+        .style(|_, d| button::Style { background: None, ..duz_dugme(true, d) })
         .on_press(Mesaj::FarkAc(Neyin::Dosya(f.yol.clone())));
-        container(
+        // Soldaki ince çizgi değişikliğin türünü renkle, üzerine gelince yazıyla söyler.
+        let serit = container(space()).width(2).height(20).style(move |_| {
+            container::Style::from(renk.scale_alpha(if secili { 1.0 } else { 0.7 }))
+                .border(border::rounded(1))
+        });
+        let satir = move |ustunde: bool| {
+            move |_: &iced::Theme| container::Style {
+                background: match (secili, ustunde) {
+                    (true, _) => Some(tema::KADEME_UST.into()),
+                    (_, true) => Some(tema::KADEME.into()),
+                    _ => None,
+                },
+                border: border::rounded(6),
+                ..container::Style::default()
+            }
+        };
+        let cakisma = f.cakisma.then(|| text("Çakışma").size(11).color(tema::KEHRIBAR));
+        let geri = (bos && f.calisma != ' ' && !f.cakisma && !f.ic_depo())
+            .then(|| Mesaj::GeriSor(Some(f.yol.clone())));
+        let govde = container(
             row![
-                onay_kutusu(
-                    f.secim(),
-                    (bos && !f.cakisma && !f.ic_depo()).then(|| Mesaj::Isaretle(f.yol.clone()))
-                ),
+                ipucu_yonlu(serit.into(), text(f.aciklama()).size(12).into(), tooltip::Position::Right),
                 container(isim).width(Fill).clip(true),
             ]
-            .push(geri.map(|m| kucuk_dugme(Simge::Geri, "Değişikliği geri al", Some(m))))
-            .push(ipucu_yonlu(
-                container(text(f.harf().to_string()).size(12).color(renk)).center_x(20).into(),
-                text(f.aciklama()).size(12).into(),
-                tooltip::Position::Left,
+            .push(cakisma)
+            .push(onay_kutusu(
+                f.secim(),
+                (bos && !f.cakisma && !f.ic_depo()).then(|| Mesaj::Isaretle(f.yol.clone())),
             ))
+            .spacing(2)
             .align_y(Alignment::Center),
         )
-        .style(move |_| container::Style {
-            background: secili.then_some(tema::KADEME_UST.into()),
-            border: border::rounded(6),
-            ..container::Style::default()
-        })
-        .into()
-    }
-
-    fn gecmis_listesi(&self, en: f32) -> Element<'_, Mesaj> {
-        if self.commitler.is_empty() {
-            return not("Henüz commit yok.", tema::SOLUK_ACIK);
-        }
-        let s = simdi();
-        let satirlar = self.commitler.iter().map(|c| {
-            let secili = matches!(&self.fark, Some(Fark { neyin: Neyin::Commit(n, _), .. }) if *n == c.no);
-            let mut alt = format!("{}, {}", c.yazan, once(c.zaman, s));
-            if !c.ad.is_empty() {
-                alt = format!("{}  {alt}", c.ad.replace("HEAD -> ", ""));
-            }
-            button(
-                column![
-                    text(sigdir(&c.baslik, en - 40.0, 13.0)).size(13).wrapping(text::Wrapping::None),
-                    text(sigdir(&alt, en - 40.0, 12.0))
-                        .size(12)
-                        .color(tema::SOLUK)
-                        .wrapping(text::Wrapping::None),
-                ]
-                .spacing(2),
-            )
-            .width(Fill)
-            .padding([6, 10])
-            .style(move |_, d| duz_dugme(secili, d))
-            .on_press(Mesaj::FarkAc(Neyin::Commit(c.no.clone(), c.baslik.clone())))
-            .into()
+        .center_y(DOSYA_SATIRI)
+        .width(Fill)
+        .style(satir(false));
+        // Geri alma düğmesi yalnızca satırın üzerindeyken görünür.
+        let ustu = geri.map(|m| {
+            container(kucuk_dugme(Simge::Geri, "Değişikliği geri al".into(), Some(m)))
+                .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(6)))
         });
-        kaydir(column(satirlar).spacing(1))
+        let ustu = container(row![].push(ustu))
+            .align_x(Alignment::End)
+            .center_y(DOSYA_SATIRI)
+            .width(Fill)
+            .padding(Padding { right: 32.0, ..Padding::ZERO });
+        mouse_area(hover(govde, ustu)).on_right_press(Mesaj::DosyaMenusu(Some(f.yol.clone()))).into()
     }
 
     // ------------------------------------------------------------------ //
     // Fark ekranı
     // ------------------------------------------------------------------ //
 
-    pub fn fark_ekrani(&self, yer: f32) -> Option<Element<'_, Mesaj>> {
+    /// Terminalin önünde açılan ekran: fark, yoksa grafik.
+    pub fn ekran(&self, yer: f32) -> Option<Element<'_, Mesaj>> {
+        self.fark_ekrani(yer).or_else(|| Some(self.grafik.as_ref()?.ekran().map(Mesaj::Grafik)))
+    }
+
+    fn fark_ekrani(&self, yer: f32) -> Option<Element<'_, Mesaj>> {
         let f = self.fark.as_ref()?;
         let say = |t| f.satirlar.iter().filter(|s| s.tur == t).count();
-        let ad = match &f.neyin {
-            Neyin::Dosya(y) => y.to_string_lossy().into_owned(),
-            Neyin::Commit(no, b) => format!("{}  {b}", &no[..no.len().min(7)]),
+        let (yol, nerede, kapat) = match &f.neyin {
+            Neyin::Dosya(y) => (y, String::new(), "Kapat (Esc)"),
+            Neyin::Commit(c, f) => (&f.yol, format!("{}  {}", c.kisa(), c.baslik), "Grafiğe dön (Esc)"),
         };
+        let tek = |m, renk| text(m).size(13).color(renk).wrapping(text::Wrapping::None);
         let baslik = row![
-            container(text(ad).size(13).wrapping(text::Wrapping::None)).width(Fill).clip(true),
+            dosya_simgesi(&ad_ve_klasor(yol).0, 16.0),
+            container(
+                row![tek(yol.to_string_lossy().into_owned(), tema::METIN), tek(nerede, tema::SOLUK_ACIK)]
+                    .spacing(12)
+            )
+            .width(Fill)
+            .clip(true),
             text(format!("+{}", say(Tur::Eklendi))).size(13).color(tema::YESIL),
             text(format!("−{}", say(Tur::Silindi))).size(13).color(tema::KIRMIZI),
-            kucuk_dugme(Simge::Kapat, "Kapat (Esc)", Some(Mesaj::FarkKapat)),
+            kucuk_dugme(Simge::Kapat, kapat.into(), Some(Mesaj::FarkKapat)),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
 
         // Yalnızca görünen satırlar çizilir; gerisinin yerini boşluk tutar.
-        let aralik = gorunen(f.satirlar.len(), f.kayma, f.boy);
+        let aralik = gorunen(f.satirlar.len(), f.kayma, f.boy, SATIR);
         let bosluk = |n: usize| space().height(n as f32 * SATIR);
         // Çerçeve ve dış boşluk düşünce kalan yer; kısa farkta zemin oraya kadar uzanır.
         let en = (f.en as f32 * MONO_PUNTO * 0.6 + 130.0).max(yer - 12.0);
@@ -799,10 +965,11 @@ impl Kaynak {
     }
 }
 
-fn gorunen(adet: usize, kayma: f32, boy: f32) -> Range<usize> {
+/// Yalnızca ekrandaki satırlar çizilsin diye.
+pub fn gorunen(adet: usize, kayma: f32, boy: f32, satir: f32) -> Range<usize> {
     const PAY: usize = 40;
-    let ilk = ((kayma / SATIR).max(0.0) as usize).min(adet);
-    let son = ilk + (boy / SATIR).max(0.0) as usize + 1;
+    let ilk = ((kayma / satir).max(0.0) as usize).min(adet);
+    let son = ilk + (boy / satir).max(0.0) as usize + 1;
     ilk.saturating_sub(PAY)..(son + PAY).min(adet)
 }
 
@@ -851,29 +1018,24 @@ fn parcali(v: &[&Path], f: impl Fn(&[&Path]) -> Result<(), String>) -> Result<()
     v.chunks(500).try_for_each(f)
 }
 
-/// "5 dk önce" gibi.
-fn once(t: i64, simdi: i64) -> String {
-    match (simdi - t).max(0) {
-        0..60 => "şimdi".into(),
-        s @ 60..3600 => format!("{} dk önce", s / 60),
-        s @ 3600..86_400 => format!("{} sa önce", s / 3600),
-        s @ 86_400..2_592_000 => format!("{} gün önce", s / 86_400),
-        s @ 2_592_000..31_536_000 => format!("{} ay önce", s / 2_592_000),
-        s => format!("{} yıl önce", s / 31_536_000),
+pub fn harf_rengi(h: char) -> Color {
+    match h {
+        '!' => tema::KEHRIBAR,
+        'Y' => tema::YESIL,
+        'S' => tema::KIRMIZI,
+        _ => tema::SOLUK_ACIK,
     }
 }
 
-fn kaydir<'a>(c: iced::widget::Column<'a, Mesaj>) -> Element<'a, Mesaj> {
-    scrollable(c)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new().width(4).scroller_width(4).margin(1),
-        ))
-        .style(|_, d| ince_kaydirma(d))
-        .height(Fill)
+fn isaret<'a>(renk: Color) -> Element<'a, Mesaj> {
+    container(space())
+        .width(6)
+        .height(6)
+        .style(move |_| container::Style::from(renk).border(border::rounded(3)))
         .into()
 }
 
-fn not<'a>(m: impl text::IntoFragment<'a>, renk: Color) -> Element<'a, Mesaj> {
+pub fn not<'a, M: 'a>(m: impl text::IntoFragment<'a>, renk: Color) -> Element<'a, M> {
     container(text(m).size(12).color(renk)).padding([2, 10]).into()
 }
 
@@ -901,7 +1063,7 @@ pub fn cizgi<'a, M: 'a>() -> Element<'a, M> {
     container(space()).width(Fill).height(1).style(|_| tema::TEL.into()).into()
 }
 
-fn kucuk_dugme<'a>(s: Simge, ipucu: &'a str, m: Option<Mesaj>) -> Element<'a, Mesaj> {
+fn kucuk_dugme<'a>(s: Simge, ipucu: String, m: Option<Mesaj>) -> Element<'a, Mesaj> {
     let renk = if m.is_some() { tema::SOLUK_ACIK } else { tema::TEL_PARLAK };
     ipucu_yonlu(
         button(renkli(s, 14.0, renk))
@@ -914,7 +1076,7 @@ fn kucuk_dugme<'a>(s: Simge, ipucu: &'a str, m: Option<Mesaj>) -> Element<'a, Me
     )
 }
 
-fn genis_dugme<'a>(ad: String, ana: bool, m: Option<Mesaj>) -> Element<'a, Mesaj> {
+fn genis_dugme<'a>(ad: &'a str, ana: bool, m: Option<Mesaj>) -> Element<'a, Mesaj> {
     let acik = m.is_some();
     button(text(ad).size(13).width(Fill).center())
         .width(Fill)
@@ -946,7 +1108,7 @@ fn onay_kutusu<'a>(s: Secim, m: Option<Mesaj>) -> Element<'a, Mesaj> {
     };
     let renk = if s == Secim::Yok { tema::SOLUK } else { tema::METIN };
     button(renkli(im, 14.0, renk))
-        .padding(iced::Padding { top: 7.0, right: 4.0, bottom: 7.0, left: 10.0 })
+        .padding(Padding { top: 7.0, right: 8.0, bottom: 7.0, left: 6.0 })
         .style(|_, _| button::Style::default())
         .on_press_maybe(m)
         .into()
@@ -958,12 +1120,12 @@ mod testler {
 
     #[test]
     fn yalniz_gorunen_satirlar() {
-        assert_eq!(gorunen(0, 0.0, 500.0), 0..0);
-        assert_eq!(gorunen(10, 0.0, 500.0), 0..10);
-        assert_eq!(gorunen(10_000, 0.0, 190.0), 0..51);
-        assert_eq!(gorunen(10_000, 19_000.0, 190.0), 960..1051);
+        assert_eq!(gorunen(0, 0.0, 500.0, SATIR), 0..0);
+        assert_eq!(gorunen(10, 0.0, 500.0, SATIR), 0..10);
+        assert_eq!(gorunen(10_000, 0.0, 190.0, SATIR), 0..51);
+        assert_eq!(gorunen(10_000, 19_000.0, 190.0, SATIR), 960..1051);
         // Fark kısalınca eski kaydırma sınırın dışında kalabilir.
-        assert_eq!(gorunen(5, 19_000.0, 190.0), 0..5);
+        assert_eq!(gorunen(5, 19_000.0, 190.0, SATIR), 0..5);
     }
 
     #[test]
@@ -977,10 +1139,5 @@ mod testler {
         let _ = k.yerlestir(None);
         let _ = k.yerlestir(d("/a"));
         assert_eq!(k.mesaj.text().trim(), "a için");
-    }
-
-    #[test]
-    fn gecen_sure() {
-        assert_eq!([5, 120, 7200, 200_000].map(|s| once(0, s)), ["şimdi", "2 dk önce", "2 sa önce", "2 gün önce"]);
     }
 }

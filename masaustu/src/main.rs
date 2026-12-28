@@ -3,6 +3,7 @@
 mod altcubuk;
 mod git;
 mod gorunum;
+mod grafik;
 mod izgara;
 mod kaynak;
 mod kullanim;

@@ -10,7 +10,7 @@ name = "arixsa"
 path = "src/main.rs"
 
 [dependencies]
-iced = { version = "0.14", features = ["wgpu", "advanced", "tokio", "canvas"] }
+iced = { version = "0.14", features = ["wgpu", "advanced", "tokio", "canvas", "svg"] }
 alacritty_terminal = "0.26"
 bytemuck = { version = "1", features = ["derive"] }
 cosmic-text = "0.15"

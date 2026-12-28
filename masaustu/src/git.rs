@@ -94,6 +94,8 @@ pub struct Durum {
     pub ust: Option<String>,
     pub ileri: u32,
     pub geri: u32,
+    /// Bulunulan commit.
+    pub bas: Option<String>,
     /// Hiç commit yoksa yanlış.
     pub commit_var: bool,
     pub uzak_var: bool,
@@ -104,10 +106,30 @@ pub struct Durum {
 pub struct Commit {
     pub no: String,
     pub yazan: String,
+    pub eposta: String,
     pub zaman: i64,
+    pub ebeveyn: Vec<String>,
     /// Dal ve etiket adları.
     pub ad: String,
     pub baslik: String,
+    pub dosya: u32,
+    pub ekle: u32,
+    pub sil: u32,
+}
+
+impl Commit {
+    pub fn kisa(&self) -> &str {
+        &self.no[..self.no.len().min(7)]
+    }
+}
+
+/// Bir commit'in değiştirdiği dosya. Metin değilse satır sayısı yoktur.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CommitDosyasi {
+    pub yol: PathBuf,
+    pub eski: Option<PathBuf>,
+    pub harf: char,
+    pub satir: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -256,6 +278,7 @@ fn durum_coz(ham: &[u8]) -> Durum {
             let b = String::from_utf8_lossy(b);
             match b.split_once(' ') {
                 Some(("branch.oid", "(initial)")) => d.commit_var = false,
+                Some(("branch.oid", a)) => d.bas = Some(a.into()),
                 Some(("branch.head", a)) if a != "(detached)" => d.dal = Some(a.into()),
                 Some(("branch.upstream", a)) => d.ust = Some(a.into()),
                 Some(("branch.ab", a)) => {
@@ -319,6 +342,25 @@ pub fn geri_al(kok: &Path, d: &Dosya) -> Sonuc<()> {
     Err(format!("Çöp kutusuna taşınamadı, dosya duruyor: {}", h.trim()))
 }
 
+/// Dosya yöneticisinde dosyayı seçili gösterir; dosyayı açmaz.
+pub fn klasorde_goster(yol: &Path) {
+    let mut uri = String::from("file://");
+    for b in yol.as_os_str().as_bytes() {
+        match b {
+            b'/' | b'.' | b'-' | b'_' | b'~' => uri.push(*b as char),
+            b if b.is_ascii_alphanumeric() => uri.push(*b as char),
+            b => uri.push_str(&format!("%{b:02X}")),
+        }
+    }
+    let _ = Command::new("gdbus")
+        .args(["call", "--session", "--dest", "org.freedesktop.FileManager1"])
+        .args(["--object-path", "/org/freedesktop/FileManager1"])
+        .args(["--method", "org.freedesktop.FileManager1.ShowItems", &format!("['{uri}']"), ""])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 pub fn kaydet(kok: &Path, mesaj: &str) -> Sonuc<()> {
     basarili(calistir(kok, ["commit", "-q", "-F", "-"], Some(mesaj), COMMIT)?).map(drop)
 }
@@ -361,21 +403,119 @@ pub fn dala_gec(dizin: &Path, dal: &str) -> Sonuc<()> {
     git(dizin, ["switch", "-q", "--no-guess", dal]).map(drop)
 }
 
-pub fn gecmis(kok: &Path) -> Sonuc<Vec<Commit>> {
-    let v = git(kok, ["log", "-n", "200", "-z", "--format=%H%x1f%an%x1f%at%x1f%D%x1f%s"])?;
-    Ok(v.split(|b| *b == 0)
-        .filter_map(|s| {
-            let s = String::from_utf8_lossy(s);
-            let mut p = s.splitn(5, '\x1f').map(str::to_owned);
-            Some(Commit {
-                no: p.next().filter(|n| !n.is_empty())?,
-                yazan: p.next()?,
-                zaman: p.next()?.parse().ok()?,
-                ad: p.next()?,
-                baslik: p.next()?,
-            })
-        })
-        .collect())
+/// `bas` commit'inden geriye doğru `adet` commit. Çocuk her zaman ebeveyninden önce gelir.
+/// Birleştirme commit'i ilk ebeveynine göre sayılır.
+pub fn gecmis(kok: &Path, bas: &str, atla: usize, adet: usize) -> Sonuc<Vec<Commit>> {
+    let (atla, adet) = (format!("--skip={atla}"), format!("--max-count={adet}"));
+    let v = git(
+        kok,
+        [
+            "log", "--topo-order", "--no-color", "--no-show-signature", "--no-ext-diff",
+            "--no-textconv", "--diff-merges=first-parent", "--shortstat", &atla, &adet,
+            "--format=%x1e%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%D%x1f%s", bas, "--",
+        ],
+    )?;
+    Ok(v.split(|b| *b == 0x1e).filter_map(commit_coz).collect())
+}
+
+fn commit_coz(ham: &[u8]) -> Option<Commit> {
+    let ham = String::from_utf8_lossy(ham);
+    let (ilk, kalan) = ham.split_once('\n')?;
+    let mut p = ilk.splitn(7, '\x1f').map(str::to_owned);
+    let mut c = Commit {
+        no: p.next().filter(|n| n.len() >= 7 && n.bytes().all(|b| b.is_ascii_hexdigit()))?,
+        yazan: p.next()?,
+        eposta: p.next()?,
+        zaman: p.next()?.parse().ok()?,
+        ebeveyn: p.next()?.split(' ').filter(|e| !e.is_empty()).map(str::to_owned).collect(),
+        ad: p.next()?,
+        baslik: p.next()?,
+        dosya: 0,
+        ekle: 0,
+        sil: 0,
+    };
+    for s in kalan.split(',') {
+        let n = s.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        if s.contains("changed") {
+            c.dosya = n;
+        } else if s.contains("(+)") {
+            c.ekle = n;
+        } else if s.contains("(-)") {
+            c.sil = n;
+        }
+    }
+    Some(c)
+}
+
+pub fn commit_dosyalari(kok: &Path, no: &str) -> Sonuc<Vec<CommitDosyasi>> {
+    let a = [
+        "show", "--format=", "--no-show-signature", "--no-ext-diff", "--no-textconv",
+        "--diff-merges=first-parent", "-M", "-z", "--raw", "--numstat", no, "--",
+    ];
+    git(kok, a).map(|o| commit_dosyalari_coz(&o))
+}
+
+fn commit_dosyalari_coz(ham: &[u8]) -> Vec<CommitDosyasi> {
+    let yol = |b: &[u8]| PathBuf::from(OsStr::from_bytes(b));
+    let mut v: Vec<CommitDosyasi> = Vec::new();
+    let mut p = ham.split(|b| *b == 0);
+    while let Some(s) = p.next() {
+        if s.first() == Some(&b':') {
+            // ":100644 100644 a b R090", ardından yol; ad değiştiyse önce eskisi.
+            let harf = s.rsplit(|b| *b == b' ').next().and_then(|h| h.first()).copied();
+            let harf = harf.unwrap_or(b'M') as char;
+            let eski = if matches!(harf, 'R' | 'C') { p.next().map(yol) } else { None };
+            let Some(y) = p.next() else { break };
+            v.push(CommitDosyasi { yol: yol(y), eski, harf: tr_harf(harf), satir: None });
+        } else if s.contains(&b'\t') {
+            // "3\t1\tyol"; ad değiştiyse yol boş, eski ve yeni ad arkadan gelir.
+            let mut a = s.splitn(3, |b| *b == b'\t');
+            let mut say = || std::str::from_utf8(a.next()?).ok()?.parse::<u32>().ok();
+            let (ekle, sil) = (say(), say());
+            let y = match a.next() {
+                Some(b"") | None => p.nth(1).map(yol),
+                Some(y) => Some(yol(y)),
+            };
+            if let Some(f) = v.iter_mut().find(|f| Some(&f.yol) == y.as_ref()) {
+                f.satir = ekle.zip(sil);
+            }
+        }
+    }
+    v
+}
+
+/// Commit'lerin tarayıcıda açılacağı adres (sonuna commit numarası gelir) ve düğmesinin yazısı.
+pub fn web_adresi(kok: &Path) -> Option<(String, &'static str)> {
+    let uzaklar = git(kok, ["remote"]).ok()?;
+    let uzaklar = String::from_utf8_lossy(&uzaklar).into_owned();
+    let ad = uzaklar.lines().find(|u| *u == "origin").or(uzaklar.lines().next())?;
+    let a = git(kok, ["remote", "get-url", "--", ad]).ok()?;
+    web_adresi_coz(String::from_utf8_lossy(&a).trim())
+}
+
+fn web_adresi_coz(a: &str) -> Option<(String, &'static str)> {
+    // "https://site/yol", "ssh://git@site:22/yol" ya da "git@site:yol".
+    let (site, yol) = match a.split_once("://") {
+        Some((_, k)) => k.split_once('/')?,
+        None => a.split_once(':')?,
+    };
+    // Adreste parola ya da anahtar olabilir; yalnızca site adı alınır.
+    let site = site.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    let yol = yol.trim_matches('/');
+    let yol = yol.strip_suffix(".git").unwrap_or(yol);
+    let duzgun = |p: &str| {
+        !p.is_empty() && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-~".contains(&b))
+    };
+    if yol.split('/').count() < 2 || !yol.split('/').all(duzgun) {
+        return None;
+    }
+    let (ad, ara) = match site.as_str() {
+        "github.com" => ("GitHub'da aç", "commit"),
+        "gitlab.com" => ("GitLab'de aç", "-/commit"),
+        "bitbucket.org" => ("Bitbucket'ta aç", "commits"),
+        _ => return None,
+    };
+    Some((format!("https://{site}/{yol}/{ara}/"), ad))
 }
 
 const FARK: [&str; 6] =
@@ -398,11 +538,14 @@ pub fn dosya_farki(d: &Durum, f: &Dosya) -> Sonuc<Vec<Satir>> {
     git(&d.kok, yollu(&a, &yollar)).map(|o| fark_coz(&o))
 }
 
-pub fn commit_farki(kok: &Path, no: &str) -> Sonuc<Vec<Satir>> {
-    let mut a = vec!["show", "--format=", "-m", "--first-parent"];
+/// Commit'in tek dosyadaki farkı.
+pub fn commit_farki(kok: &Path, no: &str, f: &CommitDosyasi) -> Sonuc<Vec<Satir>> {
+    let mut a = vec!["show", "--format=", "--no-show-signature", "--diff-merges=first-parent"];
     a.extend(FARK);
-    a.extend([no, "--"]);
-    git(kok, a).map(|o| fark_coz(&o))
+    a.push(no);
+    let mut yollar: Vec<&Path> = vec![&f.yol];
+    yollar.extend(f.eski.as_deref());
+    git(kok, yollu(&a, &yollar)).map(|o| fark_coz(&o))
 }
 
 fn temiz(s: &str) -> String {
@@ -539,9 +682,14 @@ mod testler {
         hazirla(&d.0, &[Path::new("*"), Path::new("-f"), Path::new("iki söz.txt")]).unwrap();
         kaydet(&d.0, "-m ilk\n\n# diyezli satır").unwrap();
         assert_eq!(d.hal(), []);
-        let g = gecmis(&d.0).unwrap();
+        let bas = d.durum().bas.unwrap();
+        let g = gecmis(&d.0, &bas, 0, 50).unwrap();
         assert_eq!((g.len(), g[0].baslik.as_str(), g[0].ad.as_str()), (1, "-m ilk", "HEAD -> ana"));
-        assert_eq!(commit_farki(&d.0, &g[0].no).unwrap().iter().filter(|s| s.tur == Tur::Dosya).count(), 3);
+        assert_eq!((g[0].dosya, g[0].ekle, g[0].sil, g[0].ebeveyn.len()), (3, 3, 0, 0));
+        let f = commit_dosyalari(&d.0, &bas).unwrap();
+        assert_eq!(f.iter().map(|f| (f.harf, f.satir)).collect::<Vec<_>>(), [('Y', Some((1, 0))); 3]);
+        let tek = f.iter().find(|f| f.yol == Path::new("*")).unwrap();
+        assert_eq!(commit_farki(&d.0, &bas, tek).unwrap().iter().filter(|s| s.tur == Tur::Dosya).count(), 1);
         assert!(kaydet(&d.0, "boş").is_err());
 
         // Hazırlanan değişiklik, sonrasındaki geri almadan etkilenmez.
@@ -632,6 +780,52 @@ mod testler {
         assert_eq!(dosya_farki(&s, a).unwrap()[0].metin, "yeni ad");
         let f = dosya_farki(&s, &s.dosyalar[1]).unwrap();
         assert_eq!((f[0].metin.as_str(), f[2].metin.as_str(), f[2].yeni), ("ek", "x    y", Some(1)));
+    }
+
+    #[test]
+    fn gecmis_birlestirme_ve_ad_degisikligi() {
+        let d = Depo::yeni("gecmis");
+        let g = |a: &[&str]| git(&d.0, a).unwrap();
+        d.yaz("a", "1\n2\n3\n4\n5\n");
+        std::fs::write(d.0.join("ikili"), [0, 1, 2]).unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "bir"]);
+        g(&["switch", "-qc", "yan"]);
+        g(&["mv", "a", "alt/ş b"]);
+        d.yaz("alt/ş b", "1\n2\n3\n4\n5\n6\n");
+        g(&["commit", "-qam", "taşı"]);
+        g(&["switch", "-q", "ana"]);
+        d.yaz("c", "x\n");
+        g(&["add", "c"]);
+        g(&["commit", "-qm", "üç"]);
+        g(&["merge", "-q", "--no-ff", "-m", "birleştir", "yan"]);
+        let bas = d.durum().bas.unwrap();
+        let v = gecmis(&d.0, &bas, 0, 50).unwrap();
+        assert_eq!((v.len(), v[0].ebeveyn.len(), v[0].dosya, v[0].ekle), (4, 2, 1, 1));
+        assert_eq!(gecmis(&d.0, &bas, 1, 2).unwrap(), v[1..3]);
+        let f = commit_dosyalari(&d.0, &bas).unwrap();
+        assert_eq!(f, [CommitDosyasi {
+            yol: "alt/ş b".into(),
+            eski: Some("a".into()),
+            harf: 'A',
+            satir: Some((1, 0)),
+        }]);
+        assert!(commit_farki(&d.0, &bas, &f[0]).unwrap().iter().any(|s| s.tur == Tur::Eklendi));
+        let ilk = commit_dosyalari(&d.0, &v[3].no).unwrap();
+        assert_eq!(ilk.iter().find(|f| f.yol == Path::new("ikili")).unwrap().satir, None);
+    }
+
+    #[test]
+    fn tarayici_adresi() {
+        let a = |s| web_adresi_coz(s).map(|a| a.0);
+        let g = Some("https://github.com/kim/ne/commit/".to_owned());
+        for s in ["git@github.com:kim/ne.git", "https://kim:gizli@github.com/kim/ne", "ssh://git@github.com:22/kim/ne.git"] {
+            assert_eq!(a(s), g, "{s}");
+        }
+        assert_eq!(a("https://gitlab.com/x/y/z.git").unwrap(), "https://gitlab.com/x/y/z/-/commit/");
+        for s in ["/yerel/depo", "https://baska.site/a/b", "git@github.com:tek", "https://github.com/a/../b", "https://github.com/a/b?c"] {
+            assert_eq!(a(s), None, "{s}");
+        }
     }
 
     #[test]

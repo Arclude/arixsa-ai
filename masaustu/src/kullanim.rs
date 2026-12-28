@@ -142,7 +142,7 @@ pub fn simdi() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn yerel(t: i64) -> libc::tm {
+pub fn yerel(t: i64) -> libc::tm {
     // SAFETY: tm düz veri; localtime_r yalnızca verilen iki adresi kullanır.
     unsafe {
         let mut tm = std::mem::zeroed();

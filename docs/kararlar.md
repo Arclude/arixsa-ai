@@ -1090,9 +1090,8 @@ Arterm'deki panelin karşılığı: `git.rs` komutları çalıştırır, `kaynak
 Etkin terminalin deposunu gösterir: dosya işaretleme, fark, geri alma, commit, gönder, çek,
 uzağı denetleme, geçmiş; alt çubuktaki dal adından dal değiştirme.
 
-- Yerleşim Arterm'inki gibi: üstte dal ve depo adı, altında açılır "Commit geçmişi" satırı,
-  commit kutusu, durum satırı, dosyalar. Görünümler arasında sol panelin **altındaki simgeler**
-  geçirir; yalnızca çalışan görünümlerin simgesi vardır. Panel her görünümde aynı genişliktedir.
+- Görünümler arasında sol panelin **altındaki simgeler** geçirir; yalnızca çalışan görünümlerin
+  simgesi vardır. Panel her görünümde aynı genişliktedir. Düzeni K-043'te.
 - git ayrı iş parçacığında, yalnızca panel açıkken 2 sn'de bir çalışır. İşlemler panelde adı
   yazan depoda yapılır, o arada terminal değişse bile.
 - Depo güvenilmeyen yerden gelmiş olabilir: fsmonitor, ext-diff ve textconv kapalı. Dosya
@@ -1103,7 +1102,23 @@ uzağı denetleme, geçmiş; alt çubuktaki dal adından dal değiştirme.
 - Uzakta karşılığı olmayan dal "Dalı yayınla" ile gönderilir.
 - Commit mesajı taslağı deposuna bağlıdır, terminal değişince kaybolmaz.
 - Farkta yalnızca görünen satırlar çizilir.
-- Arterm'de olup burada olmayan: yapay zekâyla commit mesajı (fark dışarıya gönderilir, ayrıca
-  sorulacak), dalların çizgili grafiği, yeni dal açma.
+Panel açıkken boşta işlemci %4,5 (kapalıyken %2,5-3), grafik açıkken yaklaşık %7.
 
-Panel açıkken boşta işlemci %4,5 (kapalıyken %2,5-3).
+## K-043 — Kaynak denetimi Arterm'e göre; commit grafiği
+
+Panel ve grafik Arterm'in `source-control` ve `git-history` bölümlerinin karşılığıdır. Grafik
+(`grafik.rs`) ortada, terminalin önünde açılır: çizgiler, SHA, konu, yazan, tarih, değişiklik;
+satıra tıklayınca ayrıntı ve dosyalar, dosyaya tıklayınca farkı. Esc bir adım geri gider.
+
+- Şeritler: her şerit beklediği commit'i tutar, birleştirmeler en soldakine kavuşur. Renk şeridin
+  sırasına bağlıdır. Grafik ve dosya simgeleri, "renk yalnızca durum" kuralının (K-041) dışındadır.
+- Arterm'den farklı olanlar: sayfalar `sha^` ile değil atlayarak okunur (birleştirme varken `sha^`
+  öteki dalın commit'lerini kaçırıyor); çocuk her zaman ebeveynden önce gelir; ilk commit'in ve
+  birleştirmelerin dosyaları da görünür; dal ve etiket adları satırda yazar; arama okunmamış
+  commit'lere de bakar (5000'e kadar).
+- Geçmiş, Arterm'deki gibi bulunulan dalınkidir, bütün dallar değil.
+- "GitHub'da aç" adresi uzak deponun adresinden kurulur; yalnızca GitHub, GitLab, Bitbucket.
+  Adresteki kullanıcı adı ve parola alınmaz.
+- Simgeler paketlerden gömülüdür (`masaustu/simgeler/LISANS.md`, MIT).
+- Arterm'de olup burada olmayan: yapay zekâyla commit mesajı (farkı Gemini'ye gönderir, ayrıca
+  sorulacak), sağ tıkta "Dosyayı aç" (düzenleyici gelince).

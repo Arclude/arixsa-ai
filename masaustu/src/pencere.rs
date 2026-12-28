@@ -268,9 +268,9 @@ impl Pencere {
         self.uclar.get(&self.odak_no()?)?.surec.dizin.clone()
     }
 
-    /// Fark terminalin önünde durur; terminale dönülünce kalkar.
-    fn farki_kapat(&mut self) {
-        let _ = self.kaynak.isle(kaynak::Mesaj::FarkKapat);
+    /// Fark ve grafik terminalin önünde durur; terminale dönülünce kalkar.
+    fn ekrani_kapat(&mut self) {
+        self.kaynak.ekrani_kapat();
     }
 
     /// git yalnızca panel açıkken çalışır.
@@ -360,7 +360,7 @@ impl Pencere {
         let gorev = self.isle(m);
         if odak != self.odak_no() {
             self.menu = None;
-            self.farki_kapat();
+            self.ekrani_kapat();
         }
         if yokla || odak != self.odak_no() {
             self.dal = self.gorunen_dizin().and_then(|d| altcubuk::dal(&d));
@@ -380,7 +380,7 @@ impl Pencere {
     fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
         match m {
             Mesaj::Uc(UcMesaj::Odaklan(no)) | Mesaj::UcSec(no) => {
-                self.farki_kapat();
+                self.ekrani_kapat();
                 self.uca_git(no);
                 return self.sohbetten_cik();
             }
@@ -414,7 +414,7 @@ impl Pencere {
                 }
             }
             Mesaj::SekmeSec(i) => {
-                self.farki_kapat();
+                self.ekrani_kapat();
                 self.etkin = i.min(self.sekmeler.len().saturating_sub(1));
                 return self.sohbetten_cik();
             }
@@ -478,14 +478,15 @@ impl Pencere {
                     self.kenarlar = true;
                     return self.kaynagi_yokla();
                 }
-                self.farki_kapat();
+                self.ekrani_kapat();
                 return self.sohbetten_cik();
             }
             Mesaj::CommitOdagi(o) => self.mesajda = o,
             // Terminal odaktayken Esc'i terminal alır; buraya yalnızca o boştayken gelir.
             Mesaj::Kacis => {
-                self.menu = None;
-                self.farki_kapat();
+                if self.menu.take().is_none() {
+                    self.kaynak.bir_geri();
+                }
             }
             Mesaj::Git(yol) => {
                 self.menu = None;
@@ -588,6 +589,16 @@ impl Pencere {
                             event::Status::Ignored => Mesaj::Kacis,
                         });
                     }
+                    // Terminal ya da yazı kutusu almadıysa açık farkta gezinir.
+                    if durum == event::Status::Ignored && modifiers.is_empty() {
+                        let m = match key {
+                            Key::Named(Named::ArrowUp) => kaynak::Mesaj::Gez(-1),
+                            Key::Named(Named::ArrowDown) => kaynak::Mesaj::Gez(1),
+                            Key::Named(Named::Space) => kaynak::Mesaj::AcigiIsaretle,
+                            _ => return None,
+                        };
+                        return Some(Mesaj::Kaynak(m));
+                    }
                     kisayol(&key, physical_key, modifiers)
                 }
                 Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Mesaj::Tiklandi),
@@ -659,7 +670,7 @@ impl Pencere {
             .filter(|a| a.surec.ajan() != Some("Claude Code"))
             .count();
         let mut govde = stack![self.paneller()];
-        if let Some(f) = self.kaynak.fark_ekrani(self.orta_en()) {
+        if let Some(f) = self.kaynak.ekran(self.orta_en()) {
             govde = govde.push(container(opaque(f.map(Mesaj::Kaynak))).padding(BOSLUK));
         }
         if let Some(m) = &self.menu {
@@ -716,7 +727,7 @@ impl Pencere {
         row![
             dugme(Simge::Terminal, "Ajanlar ve terminaller", "", 0, !git, Mesaj::Degisiklikler(Some(false))),
             dugme(
-                Simge::Dal,
+                Simge::Depo,
                 "Kaynak denetimi",
                 "Ctrl+Shift+G",
                 self.kaynak.degisen(),
@@ -996,7 +1007,7 @@ impl Pencere {
             let odakli = pane == s.odak;
             let uc: Element<_> = shader(Gorunum {
                 uc: a.uc.clone(),
-                odakli: odakli && !self.sohbette && self.menu.is_none() && !self.mesajda && !self.kaynak.fark_acik(),
+                odakli: odakli && !self.sohbette && self.menu.is_none() && !self.mesajda && !self.kaynak.ekran_acik(),
                 punto: self.punto,
             })
             .width(Fill)
