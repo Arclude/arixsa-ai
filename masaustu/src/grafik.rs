@@ -1,4 +1,4 @@
-//! Commit grafiği: ortada açılan tablo. Arterm'in `git-history` bölümünün karşılığı.
+//! Commit grafiği: kendi sekmesinde açılan tablo. Arterm'in `git-history` bölümünün karşılığı.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ const LISTE: &str = "commitler";
 const SAYFA: usize = 100;
 /// Aramada en çok bu kadar commit okunur; ötesi listede aşağı kaydıkça gelir.
 const ARAMA_SINIRI: usize = 5000;
+const DONUS: Duration = Duration::from_millis(300);
 const SATIR: f32 = 32.0;
 const SERIT: f32 = 14.0;
 const KENAR: f32 = 12.0;
@@ -181,7 +182,6 @@ pub enum Mesaj {
     Kopyala(String),
     Tarayici(String),
     Yinele,
-    Kapat,
 }
 
 /// Biri değişince liste yeniden okunur: bulunulan commit, dal, uzaktaki durum.
@@ -207,6 +207,8 @@ pub struct Grafik {
     secili: Option<String>,
     dosyalar: HashMap<String, Result<Vec<CommitDosyasi>, String>>,
     kopyalandi: Option<Instant>,
+    /// Sekmeye dönülünce liste eski yerine kayana dek gelen konumlar sayılmaz.
+    donus: Option<Instant>,
 }
 
 impl Grafik {
@@ -227,6 +229,7 @@ impl Grafik {
             secili: None,
             dosyalar: HashMap::new(),
             kopyalandi: None,
+            donus: None,
         };
         let kok = d.kok.clone();
         let web = arkada(move || git::web_adresi(&kok), Mesaj::Web);
@@ -289,6 +292,13 @@ impl Grafik {
             }
             Mesaj::Web(w) => self.web = w,
             Mesaj::Kaydi(y, boy) => {
+                if self.donus.take_if(|t| t.elapsed() > DONUS).is_none()
+                    && self.donus.is_some()
+                    && (y - self.kayma).abs() > 1.0
+                {
+                    return Task::none();
+                }
+                self.donus = None;
                 if y != self.kayma {
                     self.secili = None;
                 }
@@ -327,10 +337,16 @@ impl Grafik {
                 std::thread::spawn(move || std::process::Command::new("xdg-open").arg(adres).status());
             }
             Mesaj::Yinele => return self.oku(0, SAYFA),
-            // Bunları panel karşılar.
-            Mesaj::DosyaAc(..) | Mesaj::Kapat => {}
+            // Bunu panel karşılar.
+            Mesaj::DosyaAc(..) => {}
         }
         Task::none()
+    }
+
+    /// Sekmeye dönülünce kaydırma kutusu baştan kurulur; liste kaldığı yere gider.
+    pub fn geri_don(&mut self) -> Task<Mesaj> {
+        self.donus = Some(Instant::now());
+        operation::scroll_to(LISTE, operation::AbsoluteOffset { x: 0.0, y: self.kayma })
     }
 
     /// Açık ayrıntıyı kapatır; açık değilse yanlış döner.
@@ -386,10 +402,6 @@ impl Grafik {
                 .width(Fill)
                 .clip(true),
             arama,
-            button(renkli(Simge::Kapat, 14.0, tema::SOLUK_ACIK))
-                .padding(6)
-                .style(|_, d| duz_dugme(false, d))
-                .on_press(Mesaj::Kapat),
         ]
         .spacing(10)
         .align_y(Alignment::Center);

@@ -1107,9 +1107,12 @@ Panel açıkken boşta işlemci %4,5 (kapalıyken %2,5-3), grafik açıkken yakl
 ## K-043 — Kaynak denetimi Arterm'e göre; commit grafiği
 
 Panel ve grafik Arterm'in `source-control` ve `git-history` bölümlerinin karşılığıdır. Grafik
-(`grafik.rs`) ortada, terminalin önünde açılır: çizgiler, SHA, konu, yazan, tarih, değişiklik;
-satıra tıklayınca ayrıntı ve dosyalar, dosyaya tıklayınca farkı. Esc bir adım geri gider.
+(`grafik.rs`) kendi sekmesinde açılır: çizgiler, SHA, konu, yazan, tarih, değişiklik; satıra
+tıklayınca ayrıntı ve dosyalar, dosyaya tıklayınca farkı. Esc bir adım geri gider, sekmeyi kapatmaz.
 
+- Depo başına bir grafik sekmesi vardır, bulunulan sekmenin yanına açılır; kapanınca soluna dönülür.
+  Başka sekmeye geçince kaydırma yeri, açık ayrıntı ve commit farkı korunur. Grafik öndeyken panel,
+  alt çubuk ve yeni terminal onun deposunu izler. Dosya farkı sekme değildir, önde açılır.
 - Şeritler: her şerit beklediği commit'i tutar, birleştirmeler en soldakine kavuşur. Renk şeridin
   sırasına bağlıdır. Grafik ve dosya simgeleri, "renk yalnızca durum" kuralının (K-041) dışındadır.
 - Arterm'den farklı olanlar: sayfalar `sha^` ile değil atlayarak okunur (birleştirme varken `sha^`

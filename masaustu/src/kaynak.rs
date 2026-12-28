@@ -37,7 +37,7 @@ const MONO_PUNTO: f32 = 13.0;
 #[allow(clippy::large_enum_variant)]
 pub enum Neyin {
     Dosya(PathBuf),
-    Commit(Commit, CommitDosyasi),
+    Commit(PathBuf, Commit, CommitDosyasi),
 }
 
 struct Fark {
@@ -77,7 +77,8 @@ impl Is {
 #[derive(Clone, Debug)]
 pub enum Mesaj {
     GrafikAc,
-    Grafik(grafik::Mesaj),
+    /// Hangi deponun grafiği.
+    Grafik(PathBuf, grafik::Mesaj),
     /// Okumayı beklemeden şimdi yapar.
     Tazele,
     Geldi(PathBuf, Result<Option<Durum>, String>),
@@ -114,7 +115,10 @@ pub struct Kaynak {
     hata: Option<String>,
     okunuyor: bool,
     son: Option<Instant>,
-    grafik: Option<Grafik>,
+    /// Sekmede açık grafikler, deponun köküyle.
+    grafikler: HashMap<PathBuf, Grafik>,
+    /// Başka sekmeye geçilince grafikte açık kalan commit farkları.
+    bekleyen: HashMap<PathBuf, Fark>,
     kayma: f32,
     dosya_menusu: Option<PathBuf>,
     mesaj: text_editor::Content,
@@ -141,22 +145,76 @@ impl Kaynak {
         self.durum.as_ref().map_or(0, |d| d.dosyalar.len())
     }
 
-    /// Terminalin önünde fark ya da grafik var.
+    /// Sekmenin önünde fark var.
     pub fn ekran_acik(&self) -> bool {
-        self.fark.is_some() || self.grafik.is_some()
+        self.fark.is_some()
     }
 
     pub fn ekrani_kapat(&mut self) {
-        (self.fark, self.grafik, self.dosya_menusu) = (None, None, None);
+        (self.fark, self.dosya_menusu) = (None, None);
     }
 
-    /// Esc: en üstte ne açıksa onu kapatır.
-    pub fn bir_geri(&mut self) {
+    /// Panel kapanınca dosyanın farkı da kapanır; commit'in farkı grafiğindir, kalır.
+    pub fn dosya_farkini_kapat(&mut self) {
+        self.dosya_menusu = None;
+        self.fark.take_if(|f| matches!(f.neyin, Neyin::Dosya(_)));
+    }
+
+    /// Paneldeki deponun grafiği; açık değilse açar.
+    pub fn grafik_ac(&mut self) -> Option<(PathBuf, Task<Mesaj>)> {
+        let d = self.durum.as_ref()?;
+        let kok = d.kok.clone();
+        if self.grafikler.contains_key(&kok) {
+            return Some((kok, Task::none()));
+        }
+        let (g, t) = Grafik::ac(d);
+        self.grafikler.insert(kok.clone(), g);
+        let k = kok.clone();
+        Some((kok, t.map(move |m| Mesaj::Grafik(k.clone(), m))))
+    }
+
+    pub fn grafik_kapat(&mut self, kok: &Path) {
+        self.grafikler.remove(kok);
+        self.bekleyen.remove(kok);
+        self.fark.take_if(|f| matches!(&f.neyin, Neyin::Commit(k, ..) if k == kok));
+    }
+
+    pub fn grafik(&self, kok: &Path) -> Option<Element<'_, Mesaj>> {
+        let k = kok.to_owned();
+        Some(self.grafikler.get(kok)?.ekran().map(move |m| Mesaj::Grafik(k.clone(), m)))
+    }
+
+    /// Başka terminale ya da sekmeye geçildi; `kok` grafik sekmesiyse deposudur.
+    pub fn sekme_degisti(&mut self, kok: Option<&Path>) -> Task<Mesaj> {
+        self.dosya_menusu = None;
+        if let Some(f) = self.fark.take()
+            && let Neyin::Commit(k, ..) = &f.neyin
+            && self.grafikler.contains_key(k)
+        {
+            self.bekleyen.insert(k.clone(), f);
+        }
+        let Some((k, g)) = kok.and_then(|k| Some((k.to_owned(), self.grafikler.get_mut(k)?))) else {
+            return Task::none();
+        };
+        self.fark = self.bekleyen.remove(&k);
+        let mut v = vec![g.geri_don().map(move |m| Mesaj::Grafik(k.clone(), m))];
+        if let Some(f) = &self.fark {
+            v.push(operation::scroll_to(FARK, operation::AbsoluteOffset { x: 0.0, y: f.kayma }));
+            // Sekmeden çıkıldığında daha okunmamış olabilir.
+            if f.satirlar.is_empty() {
+                v.push(self.fark_oku(f.neyin.clone()));
+            }
+        }
+        Task::batch(v)
+    }
+
+    /// Esc: en üstte ne açıksa onu kapatır; grafik sekmesinin kendisi açık kalır.
+    pub fn bir_geri(&mut self, kok: Option<&Path>) {
         if self.dosya_menusu.take().is_none()
             && self.fark.take().is_none()
-            && !self.grafik.as_mut().is_some_and(Grafik::karti_kapat)
+            && let Some(g) = kok.and_then(|k| self.grafikler.get_mut(k))
         {
-            self.grafik = None;
+            g.karti_kapat();
         }
     }
 
@@ -208,23 +266,21 @@ impl Kaynak {
     }
 
     fn fark_oku(&self, neyin: Neyin) -> Task<Mesaj> {
-        let Some(d) = self.durum.clone() else { return Task::none() };
-        let dosya = match &neyin {
-            Neyin::Dosya(y) => match self.dosya(y) {
-                Some(f) => Some(f.clone()),
-                None => return Task::done(Mesaj::FarkKapat),
-            },
-            Neyin::Commit(..) => None,
-        };
-        let n = neyin.clone();
-        arkada(
-            move || match (dosya, n) {
-                (Some(f), _) => git::dosya_farki(&d, &f),
-                (None, Neyin::Commit(c, f)) => git::commit_farki(&d.kok, &c.no, &f),
-                _ => Ok(Vec::new()),
-            },
-            move |s| Mesaj::FarkGeldi(neyin.clone(), s),
-        )
+        match neyin.clone() {
+            Neyin::Dosya(y) => {
+                let (Some(d), Some(f)) = (self.durum.clone(), self.dosya(&y).cloned()) else {
+                    return Task::done(Mesaj::FarkKapat);
+                };
+                arkada(
+                    move || git::dosya_farki(&d, &f),
+                    move |s| Mesaj::FarkGeldi(neyin.clone(), s),
+                )
+            }
+            Neyin::Commit(kok, c, f) => arkada(
+                move || git::commit_farki(&kok, &c.no, &f),
+                move |s| Mesaj::FarkGeldi(neyin.clone(), s),
+            ),
+        }
     }
 
     fn yerlestir(&mut self, yeni: Option<Durum>) -> Task<Mesaj> {
@@ -235,15 +291,18 @@ impl Kaynak {
             }
             let t = kok.and_then(|k| self.taslaklar.remove(&k)).unwrap_or_default();
             self.mesaj = text_editor::Content::with_text(&t);
-            self.ekrani_kapat();
+            self.dosya_farkini_kapat();
             self.kayma = 0.0;
             self.sonuc = None;
             self.geri_sorulan = None;
         }
         self.durum = yeni;
         let mut v = Vec::new();
-        if let (Some(g), Some(d)) = (&mut self.grafik, &self.durum) {
-            v.push(g.tazele(d).map(Mesaj::Grafik));
+        if let Some(d) = &self.durum
+            && let Some(g) = self.grafikler.get_mut(&d.kok)
+        {
+            let k = d.kok.clone();
+            v.push(g.tazele(d).map(move |m| Mesaj::Grafik(k.clone(), m)));
         }
         // Açık dosyanın farkı da tazelenir: durum harfi aynı kalsa da içerik değişebilir.
         if let Some(Fark { neyin: n @ Neyin::Dosya(_), .. }) = &self.fark {
@@ -254,23 +313,14 @@ impl Kaynak {
 
     pub fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
         match m {
-            Mesaj::GrafikAc => {
-                self.fark = None;
-                if self.grafik.take().is_none()
-                    && let Some(d) = &self.durum
-                {
-                    let (g, t) = Grafik::ac(d);
-                    self.grafik = Some(g);
-                    return t.map(Mesaj::Grafik);
-                }
+            // Sekmeyi pencere açar.
+            Mesaj::GrafikAc => {}
+            Mesaj::Grafik(k, grafik::Mesaj::DosyaAc(c, f)) => {
+                return self.isle(Mesaj::FarkAc(Neyin::Commit(k, c, f)));
             }
-            Mesaj::Grafik(grafik::Mesaj::Kapat) => self.grafik = None,
-            Mesaj::Grafik(grafik::Mesaj::DosyaAc(c, f)) => {
-                return self.isle(Mesaj::FarkAc(Neyin::Commit(c, f)));
-            }
-            Mesaj::Grafik(m) => {
-                if let Some(g) = &mut self.grafik {
-                    return g.isle(m).map(Mesaj::Grafik);
+            Mesaj::Grafik(k, m) => {
+                if let Some(g) = self.grafikler.get_mut(&k) {
+                    return g.isle(m).map(move |m| Mesaj::Grafik(k.clone(), m));
                 }
             }
             Mesaj::Tazele => {
@@ -316,7 +366,7 @@ impl Kaynak {
                     f.satirlar.retain(|s| s.tur != Tur::Dosya);
                     if f.satirlar.is_empty() {
                         let metin = match &n {
-                            Neyin::Commit(_, CommitDosyasi { eski: Some(e), .. }) => {
+                            Neyin::Commit(_, _, CommitDosyasi { eski: Some(e), .. }) => {
                                 format!("Yalnızca adı değişti, eskisi: {}", e.display())
                             }
                             _ => "İçerikte fark yok".into(),
@@ -470,7 +520,8 @@ impl Kaynak {
     // Sol panel
     // ------------------------------------------------------------------ //
 
-    pub fn panel(&self, en: f32) -> Element<'_, Mesaj> {
+    /// `grafikte`: önde bu deponun grafik sekmesi var.
+    pub fn panel(&self, en: f32, grafikte: bool) -> Element<'_, Mesaj> {
         let Some(d) = &self.durum else {
             return match (&self.hata, &self.son) {
                 (Some(h), _) => ortada(None, "Depo okunamadı", h.clone()),
@@ -483,7 +534,7 @@ impl Kaynak {
         let mut c = column![
             container(self.baslik(d, en)).padding([6, 8]),
             cizgi(),
-            self.grafik_dugmesi(),
+            self.grafik_dugmesi(grafikte),
             cizgi(),
         ];
         if let Some(h) = &self.hata {
@@ -580,8 +631,7 @@ impl Kaynak {
         .into()
     }
 
-    fn grafik_dugmesi(&self) -> Element<'_, Mesaj> {
-        let acik = self.grafik.is_some();
+    fn grafik_dugmesi(&self, acik: bool) -> Element<'_, Mesaj> {
         button(
             row![
                 renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK),
@@ -906,17 +956,13 @@ impl Kaynak {
     // Fark ekranı
     // ------------------------------------------------------------------ //
 
-    /// Terminalin önünde açılan ekran: fark, yoksa grafik.
+    /// Sekmenin önünde açılan fark.
     pub fn ekran(&self, yer: f32) -> Option<Element<'_, Mesaj>> {
-        self.fark_ekrani(yer).or_else(|| Some(self.grafik.as_ref()?.ekran().map(Mesaj::Grafik)))
-    }
-
-    fn fark_ekrani(&self, yer: f32) -> Option<Element<'_, Mesaj>> {
         let f = self.fark.as_ref()?;
         let say = |t| f.satirlar.iter().filter(|s| s.tur == t).count();
         let (yol, nerede, kapat) = match &f.neyin {
             Neyin::Dosya(y) => (y, String::new(), "Kapat (Esc)"),
-            Neyin::Commit(c, f) => (&f.yol, format!("{}  {}", c.kisa(), c.baslik), "Grafiğe dön (Esc)"),
+            Neyin::Commit(_, c, f) => (&f.yol, format!("{}  {}", c.kisa(), c.baslik), "Grafiğe dön (Esc)"),
         };
         let tek = |m, renk| text(m).size(13).color(renk).wrapping(text::Wrapping::None);
         let baslik = row![

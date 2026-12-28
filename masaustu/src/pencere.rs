@@ -48,9 +48,38 @@ struct Acik {
     surec: Surec,
 }
 
-struct Sekme {
+struct Bolmeler {
     paneller: pane_grid::State<UcNo>,
     odak: pane_grid::Pane,
+}
+
+enum Sekme {
+    Uc(Bolmeler),
+    /// Deponun kökü; depo başına bir tane açılır.
+    Grafik(PathBuf),
+}
+
+impl Sekme {
+    fn uc(&self) -> Option<&Bolmeler> {
+        match self {
+            Sekme::Uc(b) => Some(b),
+            Sekme::Grafik(_) => None,
+        }
+    }
+
+    fn uc_mut(&mut self) -> Option<&mut Bolmeler> {
+        match self {
+            Sekme::Uc(b) => Some(b),
+            Sekme::Grafik(_) => None,
+        }
+    }
+
+    fn grafik(&self) -> Option<&Path> {
+        match self {
+            Sekme::Uc(_) => None,
+            Sekme::Grafik(k) => Some(k),
+        }
+    }
 }
 
 struct Satir {
@@ -100,6 +129,7 @@ enum Mesaj {
     Bol(pane_grid::Axis),
     Kapat(Kapat),
     KapatOdak,
+    GrafikKapat(PathBuf),
     SekmeSec(usize),
     SekmeKay(isize),
     UcSec(UcNo),
@@ -212,7 +242,10 @@ impl Pencere {
     fn baslik(&self) -> String {
         match self.odak_no().and_then(|n| self.uclar.get(&n)) {
             Some(a) => format!("{} – Arixsa", self.ham_ad(a)),
-            None => "Arixsa".into(),
+            None => match self.grafik_kok() {
+                Some(k) => format!("{} – Arixsa", grafik_adi(k)),
+                None => "Arixsa".into(),
+            },
         }
     }
 
@@ -235,47 +268,89 @@ impl Pencere {
     fn sekme_ac(&mut self, dizin: Option<PathBuf>, komut: Option<Vec<String>>) {
         if let Some(no) = self.uc_ac(dizin, komut) {
             let (paneller, odak) = pane_grid::State::new(no);
-            self.sekmeler.push(Sekme { paneller, odak });
+            self.sekmeler.push(Sekme::Uc(Bolmeler { paneller, odak }));
             self.etkin = self.sekmeler.len() - 1;
         }
     }
 
     fn bol(&mut self, eksen: pane_grid::Axis) {
         let dizin = self.odak_dizini();
-        if self.sekmeler.is_empty() {
+        // Grafik bölünmez, terminal kendi sekmesinde açılır.
+        if self.bolmeler().is_none() {
             return self.sekme_ac(dizin, None);
         }
-        if let Some(no) = self.uc_ac(dizin, None) {
-            let s = &mut self.sekmeler[self.etkin];
-            if let Some((yeni, _)) = s.paneller.split(eksen, s.odak, no) {
-                s.odak = yeni;
+        if let Some(no) = self.uc_ac(dizin, None)
+            && let Some(s) = self.sekmeler[self.etkin].uc_mut()
+            && let Some((yeni, _)) = s.paneller.split(eksen, s.odak, no)
+        {
+            s.odak = yeni;
+        }
+    }
+
+    fn bolmeler(&self) -> Option<&Bolmeler> {
+        self.sekmeler.get(self.etkin)?.uc()
+    }
+
+    /// Öndeki sekme grafikse deposu.
+    fn grafik_kok(&self) -> Option<&Path> {
+        self.sekmeler.get(self.etkin)?.grafik()
+    }
+
+    /// Klavyenin ve panelin izlediği yer: etkin terminal ya da grafik.
+    fn yer(&self) -> (Option<UcNo>, Option<PathBuf>) {
+        (self.odak_no(), self.grafik_kok().map(Path::to_owned))
+    }
+
+    /// Grafik sekmesine geçer; yoksa bulunulan sekmenin yanına açar.
+    fn grafik_ac(&mut self) -> Task<Mesaj> {
+        let Some((kok, gorev)) = self.kaynak.grafik_ac() else { return Task::none() };
+        self.kaynak.ekrani_kapat();
+        self.etkin = match self.sekmeler.iter().position(|s| s.grafik() == Some(&kok)) {
+            Some(i) => i,
+            None => {
+                let i = (self.etkin + 1).min(self.sekmeler.len());
+                self.sekmeler.insert(i, Sekme::Grafik(kok));
+                i
+            }
+        };
+        Task::batch([gorev.map(Mesaj::Kaynak), self.sohbetten_cik()])
+    }
+
+    fn grafik_kapat(&mut self, kok: &Path) {
+        self.kaynak.grafik_kapat(kok);
+        if let Some(i) = self.sekmeler.iter().position(|s| s.grafik() == Some(kok)) {
+            self.sekmeler.remove(i);
+            // Öndeyse solundakine, yani açıldığı sekmeye dönülür.
+            if self.etkin >= i {
+                self.etkin = self.etkin.saturating_sub(1);
             }
         }
     }
 
     fn odak_no(&self) -> Option<UcNo> {
-        let s = self.sekmeler.get(self.etkin)?;
+        let s = self.bolmeler()?;
         s.paneller.get(s.odak).copied()
     }
 
     fn odak_dizini(&self) -> Option<PathBuf> {
+        if let Some(k) = self.grafik_kok() {
+            return Some(k.to_owned());
+        }
         let a = self.uclar.get(&self.odak_no()?)?;
         a.uc.on_plan().dizin
     }
 
     /// Son yoklamadaki dizin; çizerken /proc okunmaz.
     fn gorunen_dizin(&self) -> Option<PathBuf> {
+        if let Some(k) = self.grafik_kok() {
+            return Some(k.to_owned());
+        }
         self.uclar.get(&self.odak_no()?)?.surec.dizin.clone()
     }
 
-    /// Fark ve grafik terminalin önünde durur; terminale dönülünce kalkar.
-    fn ekrani_kapat(&mut self) {
-        self.kaynak.ekrani_kapat();
-    }
-
-    /// git yalnızca panel açıkken çalışır.
+    /// git yalnızca panel açıkken ya da grafik öndeyken çalışır.
     fn kaynagi_yokla(&mut self) -> Task<Mesaj> {
-        if !self.degisiklikler || !self.sol_var() {
+        if !(self.degisiklikler && self.sol_var()) && self.grafik_kok().is_none() {
             return Task::none();
         }
         let d = self.gorunen_dizin();
@@ -296,7 +371,9 @@ impl Pencere {
 
     fn uca_git(&mut self, no: UcNo) {
         for (i, s) in self.sekmeler.iter_mut().enumerate() {
-            if let Some(p) = s.paneller.iter().find(|(_, n)| **n == no).map(|(p, _)| *p) {
+            if let Some(s) = s.uc_mut()
+                && let Some(p) = s.paneller.iter().find(|(_, n)| **n == no).map(|(p, _)| *p)
+            {
                 s.odak = p;
                 self.etkin = i;
                 self.sohbette = false;
@@ -307,14 +384,15 @@ impl Pencere {
     fn uc_kaldir(&mut self, no: UcNo) {
         self.uclar.remove(&no);
         let Some((i, p)) = self.sekmeler.iter().enumerate().find_map(|(i, s)| {
-            s.paneller.iter().find(|(_, n)| **n == no).map(|(p, _)| (i, *p))
+            s.uc()?.paneller.iter().find(|(_, n)| **n == no).map(|(p, _)| (i, *p))
         }) else {
             return;
         };
-        match self.sekmeler[i].paneller.close(p) {
+        let Some(s) = self.sekmeler[i].uc_mut() else { return };
+        match s.paneller.close(p) {
             Some((_, kardes)) => {
-                if self.sekmeler[i].odak == p {
-                    self.sekmeler[i].odak = kardes;
+                if s.odak == p {
+                    s.odak = kardes;
                 }
             }
             None => {
@@ -354,15 +432,17 @@ impl Pencere {
 
     fn guncelle(&mut self, m: Mesaj) -> Task<Mesaj> {
         let once = (self.etkin, self.sekmeler.len(), self.orta_en());
-        let odak = self.odak_no();
+        let yer = self.yer();
         let yokla = matches!(m, Mesaj::Yokla);
         let yerlesti = matches!(m, Mesaj::Genislik(_));
-        let gorev = self.isle(m);
-        if odak != self.odak_no() {
+        let mut gorev = self.isle(m);
+        let yeni = self.yer();
+        if yer != yeni {
             self.menu = None;
-            self.ekrani_kapat();
+            let t = self.kaynak.sekme_degisti(yeni.1.as_deref()).map(Mesaj::Kaynak);
+            gorev = Task::batch([gorev, t]);
         }
-        if yokla || odak != self.odak_no() {
+        if yokla || yer != yeni {
             self.dal = self.gorunen_dizin().and_then(|d| altcubuk::dal(&d));
         }
         if !yerlesti && once == (self.etkin, self.sekmeler.len(), self.orta_en()) {
@@ -380,7 +460,9 @@ impl Pencere {
     fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
         match m {
             Mesaj::Uc(UcMesaj::Odaklan(no)) | Mesaj::UcSec(no) => {
-                self.ekrani_kapat();
+                if self.odak_no() == Some(no) {
+                    self.kaynak.ekrani_kapat();
+                }
                 self.uca_git(no);
                 return self.sohbetten_cik();
             }
@@ -408,13 +490,20 @@ impl Pencere {
                 return self.sohbetten_cik();
             }
             Mesaj::Kapat(k) => return self.kapat(k),
+            Mesaj::GrafikKapat(k) => self.grafik_kapat(&k),
             Mesaj::KapatOdak => {
+                if let Some(k) = self.grafik_kok().map(Path::to_owned) {
+                    self.grafik_kapat(&k);
+                    return Task::none();
+                }
                 if let Some(no) = self.odak_no() {
                     return self.kapat(Kapat::Uc(no));
                 }
             }
             Mesaj::SekmeSec(i) => {
-                self.ekrani_kapat();
+                if i == self.etkin {
+                    self.kaynak.ekrani_kapat();
+                }
                 self.etkin = i.min(self.sekmeler.len().saturating_sub(1));
                 return self.sohbetten_cik();
             }
@@ -425,14 +514,14 @@ impl Pencere {
                 }
             }
             Mesaj::Komsu(yon) => {
-                if let Some(s) = self.sekmeler.get_mut(self.etkin)
+                if let Some(s) = self.sekmeler.get_mut(self.etkin).and_then(Sekme::uc_mut)
                     && let Some(p) = s.paneller.adjacent(s.odak, yon)
                 {
                     s.odak = p;
                 }
             }
             Mesaj::Boyutla(o) => {
-                if let Some(s) = self.sekmeler.get_mut(self.etkin) {
+                if let Some(s) = self.sekmeler.get_mut(self.etkin).and_then(Sekme::uc_mut) {
                     s.paneller.resize(o.split, o.ratio);
                 }
             }
@@ -458,6 +547,7 @@ impl Pencere {
                 self.menu = Some(v.into_iter().map(oge).collect());
             }
             Mesaj::DallarGeldi(_, Err(h)) => self.uyari = Some((h, None, Instant::now())),
+            Mesaj::Kaynak(kaynak::Mesaj::GrafikAc) => return self.grafik_ac(),
             Mesaj::Kaynak(m) => {
                 if matches!(m, kaynak::Mesaj::DalaGec(..)) {
                     self.menu = None;
@@ -478,14 +568,15 @@ impl Pencere {
                     self.kenarlar = true;
                     return self.kaynagi_yokla();
                 }
-                self.ekrani_kapat();
+                self.kaynak.dosya_farkini_kapat();
                 return self.sohbetten_cik();
             }
             Mesaj::CommitOdagi(o) => self.mesajda = o,
             // Terminal odaktayken Esc'i terminal alır; buraya yalnızca o boştayken gelir.
             Mesaj::Kacis => {
                 if self.menu.take().is_none() {
-                    self.kaynak.bir_geri();
+                    let kok = self.grafik_kok().map(Path::to_owned);
+                    self.kaynak.bir_geri(kok.as_deref());
                 }
             }
             Mesaj::Git(yol) => {
@@ -633,7 +724,7 @@ impl Pencere {
     }
 
     fn sekme_enleri(&self) -> Vec<f32> {
-        let bolmeler: Vec<_> = self.sekmeler.iter().map(|s| s.paneller.len()).collect();
+        let bolmeler: Vec<_> = self.sekmeler.iter().map(|s| s.uc().map_or(1, |b| b.paneller.len())).collect();
         sekme_enleri(self.orta_en() - SEKME_PAYI, &bolmeler)
     }
 
@@ -697,7 +788,7 @@ impl Pencere {
 
     fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
         let icerik = if self.degisiklikler {
-            self.kaynak.panel(SOL_EN - 16.0).map(Mesaj::Kaynak)
+            self.kaynak.panel(SOL_EN - 16.0, self.grafik_kok().is_some()).map(Mesaj::Kaynak)
         } else {
             container(self.uc_listesi(adlar)).padding(8).into()
         };
@@ -913,6 +1004,18 @@ impl Pencere {
         let enler = self.sekme_enleri();
         let sekmeler = self.sekmeler.iter().zip(enler).enumerate().map(|(i, (s, en))| {
             let secili = i == self.etkin;
+            let s = match s {
+                Sekme::Uc(b) => b,
+                Sekme::Grafik(k) => {
+                    let parca = sekme_parcasi(
+                        Some(renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK)),
+                        sigdir(&grafik_adi(k), en - 69.0, 13.0),
+                        secili,
+                        Mesaj::SekmeSec(i),
+                    );
+                    return sekme_kutusu(row![parca], en, secili, Mesaj::GrafikKapat(k.clone()));
+                }
+            };
             let odak = s.paneller.get(s.odak).copied().unwrap_or_default();
             let bolunmus = s.paneller.len() > 1;
             let mut nolar: Vec<_> = s.paneller.iter().map(|(_, n)| *n).collect();
@@ -927,39 +1030,10 @@ impl Pencere {
                 let ad = adlar.get(&no).map_or("", String::as_str);
                 let yer = (en - 30.0) / s.paneller.len() as f32 - 18.0;
                 let ad = sigdir(ad, if hal.is_some() { yer - 15.0 } else { yer }, 13.0);
-                r = r.push(
-                    button(
-                        row![]
-                            .push(hal.map(nokta))
-                            .push(
-                                container(text(ad).size(13).wrapping(text::Wrapping::None))
-                                    .width(Fill)
-                                    .clip(true),
-                            )
-                            .spacing(7)
-                            .align_y(Alignment::Center),
-                    )
-                    .width(Fill)
-                    .padding(iced::Padding { top: 7.0, right: 6.0, bottom: 7.0, left: 12.0 })
-                    .style(move |_, d| yazi_dugmesi(parlak, d))
-                    .on_press(if bolunmus { Mesaj::UcSec(no) } else { Mesaj::SekmeSec(i) }),
-                );
+                let m = if bolunmus { Mesaj::UcSec(no) } else { Mesaj::SekmeSec(i) };
+                r = r.push(sekme_parcasi(hal.map(nokta), ad, parlak, m));
             }
-            r = r.push(
-                button(simge(Simge::Kapat, 14.0))
-                    .padding(6)
-                    .style(|_, d| duz_dugme(false, d))
-                    .on_press(Mesaj::Kapat(Kapat::Uc(odak))),
-            );
-            container(r.push(space().width(4)))
-                .width(en)
-                .clip(true)
-                .style(move |_| container::Style {
-                    background: Some(if secili { tema::KADEME_UST } else { tema::PANEL }.into()),
-                    border: border::rounded(7),
-                    ..container::Style::default()
-                })
-                .into()
+            sekme_kutusu(r, en, secili, Mesaj::Kapat(Kapat::Uc(odak)))
         });
         let satir = mouse_area(row(sekmeler).spacing(SEKME_ARA)).on_scroll(Mesaj::SekmeTekeri);
         container(
@@ -984,7 +1058,10 @@ impl Pencere {
     }
 
     fn paneller(&self) -> Element<'_, Mesaj> {
-        let Some(s) = self.sekmeler.get(self.etkin) else {
+        if let Some(g) = self.grafik_kok().and_then(|k| self.kaynak.grafik(k)) {
+            return container(g.map(Mesaj::Kaynak)).padding(BOSLUK).style(|_| tema::PANEL.into()).into();
+        }
+        let Some(s) = self.bolmeler() else {
             return container(
                 column![
                     text("Açık terminal yok").size(16),
@@ -1195,6 +1272,52 @@ fn simge_dugmesi<'a>(s: Simge, ad: &'a str, kisayol: &'a str, m: Mesaj) -> Eleme
     )
 }
 
+fn grafik_adi(kok: &Path) -> String {
+    format!("{} grafiği", dizin_adi(kok))
+}
+
+/// Sekmedeki bir ad; bölünmüş sekmede birkaç tane yan yana durur.
+fn sekme_parcasi<'a>(
+    isaret: Option<Element<'a, Mesaj>>,
+    ad: String,
+    parlak: bool,
+    m: Mesaj,
+) -> Element<'a, Mesaj> {
+    button(
+        row![]
+            .push(isaret)
+            .push(container(text(ad).size(13).wrapping(text::Wrapping::None)).width(Fill).clip(true))
+            .spacing(7)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(iced::Padding { top: 7.0, right: 6.0, bottom: 7.0, left: 12.0 })
+    .style(move |_, d| yazi_dugmesi(parlak, d))
+    .on_press(m)
+    .into()
+}
+
+fn sekme_kutusu<'a>(
+    icerik: iced::widget::Row<'a, Mesaj>,
+    en: f32,
+    secili: bool,
+    kapat: Mesaj,
+) -> Element<'a, Mesaj> {
+    let kapat = button(simge(Simge::Kapat, 14.0))
+        .padding(6)
+        .style(|_, d| duz_dugme(false, d))
+        .on_press(kapat);
+    container(icerik.push(kapat).push(space().width(4)).align_y(Alignment::Center))
+        .width(en)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(if secili { tema::KADEME_UST } else { tema::PANEL }.into()),
+            border: border::rounded(7),
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// Sığarsa rahat, sığmazsa eşit oranda daralmış sekmeler; en azın altına inmez, satır kayar.
 fn sekme_enleri(yer: f32, bolmeler: &[usize]) -> Vec<f32> {
     let en = |b: usize, ilk: f32, ek: f32| ilk + ek * b.saturating_sub(1) as f32;
@@ -1366,5 +1489,36 @@ mod testler {
         let _ = p.guncelle(Mesaj::Kapat(Kapat::Uc(1)));
         let _ = p.guncelle(Mesaj::Kapat(Kapat::Uc(1)));
         assert!(p.sekmeler.is_empty() && p.uclar.is_empty());
+    }
+
+    #[test]
+    fn grafik_kendi_sekmesinde_acilir() {
+        let kok = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned();
+        let s = Secenek {
+            komut: Some(vec!["/bin/sleep".into(), "9".into()]),
+            dizin: Some("/".into()),
+            sekme: 2,
+            ..Secenek::default()
+        };
+        let (mut p, _) = Pencere::yeni(s);
+        let _ = p.guncelle(Mesaj::SekmeSec(0));
+        let ac = || Mesaj::Kaynak(kaynak::Mesaj::GrafikAc);
+        // Depo okunmadan açılacak bir şey yok.
+        let _ = p.guncelle(ac());
+        assert_eq!(p.sekmeler.len(), 2);
+        let _ = p.kaynak.yokla(Some(kok.clone()));
+        let _ = p.guncelle(Mesaj::Kaynak(kaynak::Mesaj::Geldi(kok.clone(), git::durum(&kok))));
+        let _ = p.guncelle(ac());
+        assert_eq!((p.etkin, p.sekmeler.len()), (1, 3));
+        assert_eq!((p.odak_no(), p.gorunen_dizin()), (None, Some(kok.clone())));
+        // Terminale geçince sekme kalır, düğme ikincisini açmaz, Esc kapatmaz.
+        let _ = p.guncelle(Mesaj::SekmeSec(0));
+        assert_eq!((p.odak_no(), p.sekmeler.len()), (Some(1), 3));
+        let _ = p.guncelle(ac());
+        let _ = p.guncelle(Mesaj::Kacis);
+        assert_eq!((p.etkin, p.sekmeler.len()), (1, 3));
+        // Kapanınca açıldığı terminale dönülür, terminaller kapanmaz.
+        let _ = p.guncelle(Mesaj::KapatOdak);
+        assert_eq!((p.etkin, p.sekmeler.len(), p.uclar.len()), (0, 2, 2));
     }
 }
