@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from ..config import Config
@@ -44,6 +45,28 @@ def cagriyi_ayikla(metin: str) -> str:
     while m := _CAGRI.match(metin):
         metin = metin[m.end():]
     return metin
+
+
+def yalniz_cagri(metin: str, *, uyandi: bool = False) -> bool:
+    """Yalnızca "Hey Arixsa" mı denmiş? Komut henüz söylenmemiş demektir.
+
+    `uyandi`: uyandırma modeli bu sesi az önce tanıdı. O zaman adın bozuk
+    yazılmış hâli ("Hej, ariksan") de çağrı sayılır; başka yerde sayılmaz.
+    """
+    if not metin.strip():
+        return False
+    if not cagriyi_ayikla(metin):
+        return True
+    sozler = re.findall(r"\w+", metin.replace("I", "ı").replace("İ", "i").lower())
+    if not uyandi or len(sozler) > 2:
+        return False
+    soz = "".join(sozler)
+    return any(SequenceMatcher(None, soz, ad).ratio() >= 0.7 for ad in ("heyarixsa", "arixsa"))
+
+
+def yarim_mi(metin: str) -> bool:
+    """Whisper cümlenin sürdüğünü noktalamayla gösteriyor: "Benim sistemim..."."""
+    return metin.rstrip().endswith(("...", "…", ","))
 
 
 @dataclass(frozen=True)

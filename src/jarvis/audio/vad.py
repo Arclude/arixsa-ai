@@ -60,7 +60,9 @@ class SpeechEndpointer:
 
     # ----------------------------------------------------------------- #
 
-    def reset(self) -> None:
+    def reset(self, bekle_ms: int = 3000) -> None:
+        """`bekle_ms`: konuşma hiç başlamazsa bu kadar sonra vazgeçilir."""
+        self._bekle_ms = bekle_ms
         self._durum = Durum.SESSIZ
         self._sessizlik_ms = 0
         self._toplam_ms = 0
@@ -101,9 +103,8 @@ class SpeechEndpointer:
                 self._durum = Durum.BITTI
                 log.debug("Konuşma bitti (%dms konuşma, %dms sessizlik)",
                           self._konusma_ms, self._sessizlik_ms)
-            # Hiç konuşma başlamadıysa: 3sn sonra pes et (yanlış tetikleme)
-            elif self._durum is Durum.SESSIZ and self._toplam_ms >= 3000:
-                log.info("Uyandırma sonrası konuşma gelmedi — yanlış tetikleme")
+            elif self._durum is Durum.SESSIZ and self._toplam_ms >= self._bekle_ms:
+                log.info("%.1f sn konuşma gelmedi", self._bekle_ms / 1000)
                 self._durum = Durum.BITTI
 
         return self._durum
@@ -161,6 +162,11 @@ class SpeechEndpointer:
         else:
             self._ardisik_konusma = 0
         return self._ardisik_konusma >= ardisik_esik
+
+    @property
+    def ses_suruyor(self) -> bool:
+        """Son çerçeveler konuşma muydu? (`konusma_basladi` ile kullanılır)"""
+        return self._ardisik_konusma >= 2
 
     @property
     def sessizlik_ms(self) -> int:

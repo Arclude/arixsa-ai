@@ -93,8 +93,8 @@ class WakeCfg(BaseModel):
 class VadCfg(BaseModel):
     threshold: float = Field(0.5, ge=0.0, le=1.0)
     # Konuşma sonu kararı — turun gecikmesine doğrudan biniyor.
-    silence_ms: int = 500
-    prespeech_ms: int = 300
+    silence_ms: int = 800
+    prespeech_ms: int = Field(800, ge=0, le=1000)  # mikrofon en çok 1 sn saklıyor
     max_utterance_s: int = 20
     # Silero'ya verilen alt parça boyutu. Yakalama çerçevesini TAM BÖLMELİ
     # (80ms @ 16kHz = 1280 örnek): 640 böler, Silero'nun varsayılanı 480 bölmez.
@@ -117,6 +117,8 @@ class SttCfg(BaseModel):
     # Yanlış duyulan özel adlar. Deepgram'de keyterm, yerelde initial_prompt
     # olarak verilir — ikisinde de "Firefox"un "File Fox" çıkmasını önler.
     keyterms: list[str] = Field(default_factory=list)
+    # Yerelde keyterms yerine verilen örnek cümleler; boşsa keyterms kullanılır.
+    yerel_ipucu: str = ""
     # --- yalnızca provider="yerel" ---
     yerel_model: str = "small"
     yerel_cihaz: str = "cpu"

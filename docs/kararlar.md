@@ -1221,3 +1221,22 @@ Eski pencere ses motorunu kendi içinde çalıştırıyordu, yeni pencere ona ba
   kurulur, benzerinde sorulur. AUR yok: derleme betiğini herkes yazabilir. `-Sy` yok: yarım güncelleme
   sistemi bozar. Kurulum arka planda sürer, bitince duyurulur; Arixsa kapansa da pacman yarıda kalmaz.
 - `uygulama_ac` beyaz listede yoksa başlat menüsüne bakar; kurulan program hemen açılabilir.
+
+## K-050 — Söz kesmeden dinleme
+
+Canlı denemede Arixsa kullanıcının üstüne konuştu, konuşurken onu duymadı ve cümlenin başını kaçırdı
+("Spotify'ı aç" → "Poitifayat").
+
+- Yalnızca "Hey Arixsa" denince "Efendim?" denmez; 6 sn'ye kadar sessizce komut beklenir. Cümle "..."
+  ya da virgülle bitiyorsa 1,5 sn daha dinlenir, parçalar birleştirilir.
+- Söz kesme dinleyicisi ses BİTENE kadar açık. Eskiden metin hazır olunca kapanıyordu, oysa sesin çoğu
+  ondan sonra çalıyor (K-027'nin niyeti buydu). Söz kesilince yeni tur beklemeden başlar.
+- Geriye dönük ses 300 → 800 ms. Kuyrukta bekleyen çerçeveler çıkarılır, ses iki kez yazılmasın.
+- `silence_ms` 500 → 800: 650 ms duraksama cümleyi ikiye bölüyordu. Yeni değerde de
+  sınırda: iki denemenin birinde bölündü. **Bedeli:** her cevap ~0,25 sn geç.
+- Bip yalnızca uyandırmada çalar; devam penceresinde kullanıcının sözünün üstüne biniyordu.
+- Cevapsız tur devam penceresini uzatmaz: ortam sesi pencereyi sürekli açık tutup komut uyduruyordu.
+- Whisper ipucu ad listesi yerine örnek cümle (yapay sesle kısa komutlar 17/32 → 26/32); vedalaşma sözleri hızlı yolda negatif çapa.
+
+**Ölçüm:** yapay sesle bütün döngü (gerçek uyandırma, VAD, Whisper); kendi sesinden yanlış söz kesme 0/84
+çerçeve. Kullanıcı ile Arixsa aynı anda konuşurken yankı bastırmanın kullanıcıyı kısıp kısmadığı ölçülmedi.

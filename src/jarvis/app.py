@@ -24,7 +24,7 @@ from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
 from .audio.wake import WakeWordDetector
 from .brain import BrainError, beyin_olustur
-from .brain.router import Router
+from .brain.router import Router, yalniz_cagri, yarim_mi
 from .config import Config
 from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, stage
 from .mcp_istemci import McpYoneticisi
@@ -56,6 +56,11 @@ _BUTCE_MS = 1500.0
 
 # Bu kadar sessizlikte önden çözümleme başlar (3 çerçeve).
 _ON_COZUM_MS = 240
+
+# "Hey Arixsa" deyip duraksayana ve cümlesi yarım kalana tanınan süre.
+_CAGRI_BEKLE_MS = 6000
+_YARIM_BEKLE_MS = 1500
+_AZAMI_PARCA = 4
 
 
 async def _once_biten(coro: Awaitable[Any], kesildi: asyncio.Event) -> Any | None:
@@ -106,6 +111,9 @@ class Jarvis:
         self._dur = asyncio.Event()            # düzgün kapanma
         # Cevap sonrası "uyandırma kelimesiz komut" penceresinin bitiş anı.
         self._devam_bitis = 0.0
+        # Cevabın ortasında söz kesildi: kullanıcı ŞU AN konuşuyor.
+        self._sozu_kesildi = False
+        self._kesme_vad: SpeechEndpointer | None = None
         # Beklenmeyen görevler (bip gibi). Referans tutulmazsa asyncio görevi
         # çöpe atabiliyor; bitince kendiliğinden düşer.
         self._arka_gorevler: set[asyncio.Task] = set()
@@ -562,23 +570,29 @@ class Jarvis:
                 if self._asama is not Asama.BEKLIYOR:
                     continue
 
+                uyandi = True
+                pencere = self._devam_bitis
                 # Arayüzdeki "Bas-konuş" uyandırma kelimesinin yerine geçer;
                 # mikrofon dinlemesi kapalıyken de çalışır.
                 if self._manuel_tetik.is_set():
                     self._manuel_tetik.clear()
                     if self._dur.is_set():
                         break
+                elif self._sozu_kesildi:
+                    uyandi = False
                 elif self._devam_penceresinde() and devam_vad.konusma_basladi(frame):
                     # Cevaptan sonraki kısa pencere: uyandırma kelimesi
                     # tekrarlanmasın diye konuşma başlaması tetikleme sayılır.
                     log.info("Devam penceresi — uyandırma kelimesi beklenmedi")
-                    self._devam_bitis = 0.0
+                    uyandi = False
                 elif not self._dinleme_acik or not wake.triggered(frame):
                     continue
 
+                self._sozu_kesildi = False
+                cevaplandi = False
                 try:
                     async with self._tur_kilidi:
-                        await self._tur(mic, endpointer)
+                        cevaplandi = await self._tur(mic, endpointer, uyandi=uyandi)
                 except Exception:  # noqa: BLE001 — tek tur çökmesi JARVIS'i düşürmemeli
                     log.exception("Tur başarısız")
                     self._olaylar.yayinla(
@@ -592,7 +606,10 @@ class Jarvis:
                     mic.resume()
                     # Pencere seslendirme BİTTİKTEN sonra açılır; yoksa
                     # JARVIS kendi sesini komut sanabilir.
-                    if self._cfg.wake.followup_s > 0:
+                    # Cevapsız turda (öksürük, gürültü) süre UZAMAZ; yoksa ortam
+                    # sesi pencereyi sürekli açık tutup yanlış komut üretiyordu.
+                    self._devam_bitis = pencere
+                    if cevaplandi and self._cfg.wake.followup_s > 0:
                         self._devam_bitis = (
                             time.monotonic() + self._cfg.wake.followup_s
                         )
@@ -675,13 +692,20 @@ class Jarvis:
 
     # ----------------------------------------------------------------- #
 
-    async def _tur(self, mic: AudioCapture, endpointer: SpeechEndpointer) -> None:
-        """Tek bir uyandırma → cevap turu."""
+    async def _tur(
+        self, mic: AudioCapture, endpointer: SpeechEndpointer, *, uyandi: bool = True
+    ) -> bool:
+        """Tek bir uyandırma → cevap turu. Cevap verildiyse True.
+
+        `uyandi` False ise tur kullanıcı zaten konuşurken başladı (devam penceresi
+        ya da söz kesme).
+        """
         zamanlayici = TurnTimer()
         self._asamaya_gec(Asama.DINLIYOR)
         t0 = time.perf_counter()
 
-        if self._cfg.wake.beep_on_wake:
+        # Kullanıcı konuşurken başlayan turda bip çalmaz: sözünün üstüne biniyordu.
+        if self._cfg.wake.beep_on_wake and uyandi:
             # BEKLENMEZ. İki sebep: (1) bipin ~210ms'i doğrudan turun gecikmesine
             # biniyordu; (2) daha kötüsü, bip beklenirken mikrofon kuyruğu dolmaya
             # devam ettiği için o 210ms hem preroll'dan hem kuyruktan geliyor,
@@ -695,7 +719,7 @@ class Jarvis:
 
         # --- Dinle + eşzamanlı yazıya dök ------------------------------
         with stage("stt") as s:
-            metin, konusma_sonu = await self._dinle_ve_yaz(mic, endpointer)
+            metin, konusma_sonu = await self._komutu_dinle(mic, endpointer, uyandi)
             s["chars"] = len(metin)
         # Gecikme bütçesi buradan sayılır: kullanıcının ne kadar konuştuğu
         # bizim elimizde değil, susmasından sonrası bizim.
@@ -705,8 +729,9 @@ class Jarvis:
 
         if not metin:
             log.info("Konuşma algılanmadı, turu iptal ediyorum.")
-            self._olaylar.yayinla(Olay.BILGI, metin="Konuşma algılanmadı.")
-            return
+            if uyandi:
+                self._olaylar.yayinla(Olay.BILGI, metin="Konuşma algılanmadı.")
+            return False
 
         log.info("Kullanıcı: %r", metin)
         self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
@@ -741,7 +766,7 @@ class Jarvis:
             )
             if cevap is None:
                 await self._kesildi_bitir(seslendirme, player)
-                return
+                return True
             # Kuyrukta kalan cümleler de seslendirilsin; TtsError burada çıkar.
             await seslendirme.bitir()
             cevap.sure_ms = (time.perf_counter() - t0) * 1000
@@ -758,25 +783,30 @@ class Jarvis:
             await seslendirme.iptal()
             player.cancel()
             await self._duyuru_seslendir("Bir sorun oldu, tekrar dener misin?")
-            return
+            return True
         except TtsError as exc:
             log.error("Seslendirme hatası: %s", exc)
             self._olaylar.yayinla(Olay.HATA, metin=f"Seslendirilemedi: {exc}")
             await seslendirme.iptal()
             player.cancel()
-            return
+            return True
         finally:
             if basarili:
                 player.done_feeding()
-            if kesme_gorevi is not None and not kesildi.is_set():
+            elif kesme_gorevi is not None:
                 kesme_gorevi.cancel()
 
         with stage("çalma"):
-            if await _once_biten(player.wait(timeout=60), kesildi) is None:
+            # Dinleyici ses BİTENE kadar açık kalır; metin hazır olunca kapatmak,
+            # sesin çoğu çalarken kullanıcıyı duymamak demekti (K-050).
+            await _once_biten(player.wait(timeout=60), kesildi)
+            if kesme_gorevi is not None:
+                kesme_gorevi.cancel()
+            if kesildi.is_set():
                 # Cevabın ortasında kesildi — sustur, kullanıcıyı dinlemeye dön.
                 # Kuyruk TEMİZLENMEZ: kullanıcı cümlesinin başı orada.
                 player.cancel()
-            else:
+            elif self._kesme_vad is None or not self._kesme_vad.ses_suruyor:
                 # Normal bitiş: elde kalan JARVIS'in kendi sesinin kalıntısı,
                 # bir sonraki turun preroll'una sızmasın.
                 mic.bosalt()
@@ -788,6 +818,7 @@ class Jarvis:
         self._olaylar.yayinla(
             Olay.TUR_OLCUM, asamalar=zamanlayici.asamalar(), butce_ms=_BUTCE_MS
         )
+        return True
 
     # ----------------------------------------------------------------- #
 
@@ -801,15 +832,17 @@ class Jarvis:
         okuyup daha JARVIS ağzını açmadan "sözüm kesildi" diyor. Canlı testte
         her tur böyle iptal oluyordu.
         """
+        self._kesme_vad = None
         if await player.ilk_ses_bekle() is None:
             return  # hiç ses çıkmadı: kesilecek bir şey yok
         mic.resume()  # duraklamış olduğu için preroll da temizlenir
 
-        vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
+        vad = self._kesme_vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
         esik = self._cfg.vad.barge_in_cerceve
         async for frame in mic.frames():
             if vad.konusma_basladi(frame, ardisik_esik=esik):
                 log.info("Sözüm kesildi — susuyorum.")
+                self._sozu_kesildi = True
                 kesildi.set()
                 return
 
@@ -823,26 +856,65 @@ class Jarvis:
 
     # ----------------------------------------------------------------- #
 
+    async def _komutu_dinle(
+        self, mic: AudioCapture, endpointer: SpeechEndpointer, uyandi: bool
+    ) -> tuple[str, float | None]:
+        """Komutun tamamını dinler.
+
+        Yalnızca "Hey Arixsa" dendiyse ya da cümle yarım kaldıysa SESSİZCE
+        dinlemeyi sürdürür. Eskiden "Efendim?" deyip kullanıcının üstüne konuşuyordu.
+        """
+        metin, son = await self._dinle_ve_yaz(
+            mic, endpointer, konusuyor=not uyandi,
+            bekle_ms=_CAGRI_BEKLE_MS if uyandi else 3000,
+        )
+        for _ in range(_AZAMI_PARCA - 1):
+            if yalniz_cagri(metin, uyandi=uyandi):
+                log.info("Çağrı duyuldu, komut bekleniyor: %r", metin)
+                metin, bekle = "", _CAGRI_BEKLE_MS
+            elif yarim_mi(metin):
+                log.info("Cümle yarım, dinleme sürüyor: %r", metin)
+                bekle = _YARIM_BEKLE_MS
+            else:
+                break
+            ek, ek_son = await self._dinle_ve_yaz(mic, endpointer, bekle_ms=bekle, geri_ms=0)
+            if not ek:
+                break
+            metin, son = f"{metin} {ek}".strip(), ek_son
+        return metin, son
+
     async def _dinle_ve_yaz(
-        self, mic: AudioCapture | AyriDinleme, endpointer: SpeechEndpointer
+        self,
+        mic: AudioCapture | AyriDinleme,
+        endpointer: SpeechEndpointer,
+        *,
+        bekle_ms: int = 3000,
+        geri_ms: int | None = None,
+        konusuyor: bool = False,
     ) -> tuple[str, float | None]:
         """Kullanıcı konuşurken sesi STT'ye akıtır, sustuğunda metni döner.
 
         İkinci değer konuşmanın bittiği an (`time.perf_counter()`) — gecikme
         bütçesi buradan sayılıyor. Konuşma hiç algılanmadıysa `None`.
+
+        `konusuyor`: kullanıcı şimdiden konuşuyor, geriye dönük ses de konuşma
+        sayılır. Sayılmazsa "evet" gibi kısa bir söz bittiği için hiç duyulmazdı.
         """
-        endpointer.reset()
+        endpointer.reset(bekle_ms)
         konusma_sonu: float | None = None
 
         async with stt_akisi(self._cfg) as dg:
             # Uyandırma kelimesinden hemen sonraki ses — komutun ilk hecesi
             # burada olabilir.
-            preroll = mic.preroll()
-            if preroll.size:
-                kirp = int(
-                    self._cfg.audio.sample_rate * self._cfg.vad.prespeech_ms / 1000
-                )
-                await dg.send_raw(preroll[-kirp:].astype(np.int16).tobytes())
+            ornek = self._cfg.audio.frame_samples
+            geri_ms = self._cfg.vad.prespeech_ms if geri_ms is None else geri_ms
+            adet = min(geri_ms // self._cfg.audio.frame_ms, len(geri := mic.preroll()) // ornek)
+            if adet:
+                geri = geri[-adet * ornek:]
+                await dg.send_raw(geri.astype(np.int16).tobytes())
+                if konusuyor:
+                    for i in range(adet):
+                        endpointer.update(geri[i * ornek:(i + 1) * ornek])
 
             async for frame in mic.frames():
                 await dg.send(frame)

@@ -358,6 +358,9 @@ phrases = [
     "bu dosyayı sil", "dosyayı taşı", "klasörü sil", "dosyayı yeniden adlandır",
     # Serbest üretim — hızlı yolda karşılığı yok
     "bana bir şiir yaz", "şunu özetle", "bunu çevir", "bir fıkra anlat",
+    # Vedalaşma ve teşekkür: "hoşçakalın" sonraki şarkıya geçiyordu
+    "hoşçakalın", "hoşça kal", "görüşürüz", "güle güle", "iyi geceler",
+    "teşekkürler", "sağ ol", "kendine iyi bak",
     # Sistem komutları
     "bilgisayarı kapat", "yeniden başlat", "oturumu kapat",
 ]

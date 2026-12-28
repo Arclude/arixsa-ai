@@ -33,9 +33,12 @@ beep_on_wake = true
 threshold = 0.5
 # Bu kadar sessizlik = konuşma bitti. Doğrudan gecikme: burada beklenen her ms
 # cevaba biniyor. Üretimdeki sesli ajanlar 500-800ms bandında çalışıyor.
-# 80ms çerçevede sayıldığı için gerçek eşik bir üst katına yuvarlanır (500→560).
-silence_ms = 500
-prespeech_ms = 300         # tetiklemeden önceki sesi de gönder (ilk hece kaçmasın)
+# 80ms çerçevede sayıldığı için gerçek eşik bir üst katına yuvarlanır.
+# 500 cümle ortasındaki duraksamada sözü kesiyordu (K-050).
+silence_ms = 800
+# Tetiklemeden önceki sesi de gönder. Konuşmanın başladığı 240-320 ms sonra
+# anlaşılıyor; az alınınca "Spotify'ı aç" → "Poitifayat" oluyordu (K-050).
+prespeech_ms = 800
 max_utterance_s = 20       # güvenlik tavanı
 # Cevabın ortasında konuşunca JARVIS susar. AEC kurulu olmadan açma!
 barge_in = true
@@ -59,6 +62,10 @@ yerel_is_parcacigi = 6
 yerel_beam = 5                   # gerçek mikrofonda doğruluk için gerekli
 yerel_vad_filtre = true          # sessizliği kırpar: hem daha doğru hem 4x hızlı
 language = "tr"
+# Whisper'a örnek cümle. Yalnızca ad listesi verilince "Spotify'ı aç" → "Spotify
+# Watch" oluyordu; cümle verilince kısa komutlarda 32'de 17 → 26 doğru (K-050).
+# "Onaylıyorum" YAZMA: gürültüden uydurulursa bir işi onaylamış olur.
+yerel_ipucu = "Hey Arixsa, Spotify'ı aç. Firefox'u kapat, sesi kıs. Konsole, Dolphin, Kate, Discord, Obsidian, Brave, VLC, Belgeler."
 # Deepgram keyterm prompting: yanlış duyulan özel adları buraya ekle
 keyterms = ["Arixsa", "Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
 

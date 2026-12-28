@@ -54,7 +54,7 @@ class AudioCapture:
                 ...
     """
 
-    def __init__(self, cfg: AudioCfg, preroll_ms: int = 500) -> None:
+    def __init__(self, cfg: AudioCfg, preroll_ms: int = 1000) -> None:
         self._cfg = cfg
         self._frame_samples = cfg.frame_samples
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -163,12 +163,13 @@ class AudioCapture:
             yield AyriDinleme(self._ayri)
         finally:
             self._ayri = None
+            self._preroll.clear()  # sorudan önceki ses sonraki komuta karışmasın
 
     def preroll(self) -> np.ndarray:
-        """Halka tamponundaki son sesi tek dizi olarak döner."""
-        if not self._preroll:
-            return np.zeros(0, dtype=np.int16)
-        return np.concatenate(list(self._preroll))
+        """Son sesi tek dizi olarak döner. Kuyrukta hâlâ bekleyen çerçeveler
+        dahil DEĞİL: onlar `frames()`ten gelecek, ses iki kez yazıya dökülmesin."""
+        okunan = list(self._preroll)[: max(0, len(self._preroll) - self._queue.qsize())]
+        return np.concatenate(okunan) if okunan else np.zeros(0, dtype=np.int16)
 
     def drain(self) -> None:
         """Kuyruğu boşalt — uzun bir işlemden sonra bayat sesi atmak için."""

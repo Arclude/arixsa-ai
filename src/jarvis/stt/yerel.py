@@ -451,7 +451,9 @@ class YerelStream:
             return self._modelle_cozumle(YerelModel.yedek(self._cfg), dalga)
 
     def _modelle_cozumle(self, model, dalga: np.ndarray) -> str:
-        ipucu = ", ".join(self._cfg.keyterms) + "." if self._cfg.keyterms else None
+        ipucu = self._cfg.yerel_ipucu or None
+        if ipucu is None and self._cfg.keyterms:
+            ipucu = ", ".join(self._cfg.keyterms) + "."
         segmentler, bilgi = model.transcribe(
             dalga,
             language=self._cfg.language,
