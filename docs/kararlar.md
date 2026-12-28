@@ -1025,3 +1025,32 @@ kendisi ölçülmedi.
 | küre, beklerken | 25 fps, %20 işlemci | 62 fps, %9 |
 
 **Kalan en büyük kalem** dil modeli (0,75-2,2 sn); ona dokunulmadı.
+
+## K-040 — Yeni masaüstü Rust ile: `masaustu/`
+
+Arixsa'nın yeni penceresi: solda ajanlar ve terminaller, ortada bölünebilir terminal,
+sağda küre ve sohbet. **Ses motoru Python kalır** (K-039); ikisi yerel soketle bağlanacak.
+Bu aşamada bağlantı yok, eski Qt penceresi kullanılmaya devam eder.
+
+- `iced` 0.14 + `alacritty_terminal`. `iced_term` denendi, alınmadı: her yenilemede
+  bütün geçmişi kopyalıyor. Izgara kendi çizicimizde (`izgara.rs`): harfler bir kez
+  dokuya işlenir, ekran değişmediyse veri yeniden yüklenmez.
+- PTY çıktısı, terminalin gerçek boyutu belli olana dek okunmaz; yoksa ilk satırlar kayıyor.
+- Yapıştırılan metinden kaçış dizileri atılır: pano komut çalıştıramasın.
+- `CLAUDECODE` / `CLAUDE_CODE_*` değişkenleri terminallere geçirilmez.
+- İçinde program çalışan terminal ya da pencere ilk istekte kapanmaz, uyarır.
+
+**Ölçüm** (sanal KWin 1440×860, aynı 40 MB renkli metin, 3 tekrarın ortancası; pencerelerin
+sütun/satır sayısı farklı):
+
+| | çıktıyı işleme | tuş → program | boşta işlemci | bellek (PSS) |
+|---|---|---|---|---|
+| **Arixsa** | 0,58 sn | 0,27 ms | %2,0 | 164 MB |
+| Alacritty | 0,59 sn | 0,26 ms | %0 | 158 MB |
+| Arterm | 1,11 sn | 0,80 ms | %0,7 | 474 MB |
+| Konsole | 2,18 sn | 0,37 ms | %0 | 66 MB |
+
+Boştaki %2 kürenin hareketinden. Ekran kartı belleği 43 MB. Tuşun ekrana yansıma süresi
+ölçülmedi; tablodaki yalnızca programa ulaşma süresi.
+
+Derleme: `cd masaustu && cargo build --release`, çalıştırma: `target/release/arixsa`.
