@@ -246,6 +246,9 @@ class Jarvis:
         self._dur.set()
         self._manuel_tetik.set()  # frames() beklemesinden uyandır
 
+    async def durmasini_bekle(self) -> None:
+        await self._dur.wait()
+
     async def metin_komutu(self, metin: str) -> None:
         """Arayüzdeki metin kutusundan gelen komutu çalıştır.
 

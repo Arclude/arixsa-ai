@@ -1184,3 +1184,18 @@ kısayolları (K-045) sürer.
 - Bölünce ve bir bölme kapanınca aynı yöndeki bölmeler eşit yer alır (`esitle`). Elle verilen boyut bir
   sonraki bölmeye ya da kapatmaya kadar kalır.
 - Sol panel 760 yerine 640 px'e kadar açık kalır, çünkü artık terminallere fareyle oradan geçilir.
+
+## K-048 — Qt arayüzü kaldırıldı; ses motoru servis, pencere Rust
+
+Eski pencere ses motorunu kendi içinde çalıştırıyordu, yeni pencere ona bağlanamıyordu. Motor artık
+`jarvis --servis` (`servis.py`), systemd'de `arixsa.service`; pencere (`motor.rs`) yerel soketten bağlanır.
+
+- Soket `$XDG_RUNTIME_DIR/arixsa/motor.sock`: dizin 0700, dosya 0600, karşı tarafın kullanıcı numarası da
+  denetlenir. Satır başına bir JSON. Son 60 ileti yalnızca bellekte durur, sonradan açılan pencere onları alır.
+- Dosya kilidi aynı anda tek motora izin verir; iki motor aynı mikrofonu dinleyip iki kez cevap verirdi.
+- Motoru pencere açılırken başlatır, pencere kapanınca çalışmayı sürdürür. Girişte kendiliğinden
+  başlamaz (`enable` edilmedi): mikrofonun ne zaman dinlediğine kullanıcı karar verir.
+- Riskli araçların onayı değişmedi: komut soketten de gelse kdialog penceresi açılır.
+- Serviste kum havuzu yok ve `KillMode=process`: Arixsa'nın açtığı uygulamalar servisin altında çalışır.
+- Kalkanlar: `src/jarvis/ui/`, `jarvis-gui`, PySide6/qasync, tepsi simgesi. "Araçlar" ve "Sistem"
+  sayfalarının karşılığı `jarvis --check`; tur ölçümleri günlükte.

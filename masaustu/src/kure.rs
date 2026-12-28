@@ -30,15 +30,6 @@ impl Asama {
         }
     }
 
-    pub fn sonraki(self) -> Asama {
-        match self {
-            Asama::Bekliyor => Asama::Dinliyor,
-            Asama::Dinliyor => Asama::Dusunuyor,
-            Asama::Dusunuyor => Asama::Konusuyor,
-            Asama::Konusuyor => Asama::Bekliyor,
-        }
-    }
-
     /// (parlaklık, dönüş hızı rad/sn, temel enerji)
     fn profil(self) -> (f32, f32, f32) {
         match self {

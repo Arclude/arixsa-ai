@@ -28,10 +28,6 @@ google = [
     "google-auth-oauthlib>=1.2",
     "google-auth-httplib2>=0.2",
 ]
-gui = [
-    "pyside6>=6.8",
-    "qasync>=0.27",
-]
 yerel = [
     "faster-whisper>=1.1",
     "piper-tts>=1.2",
@@ -48,7 +44,6 @@ gpu = [
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"
-jarvis-gui = "jarvis.ui.gui:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]

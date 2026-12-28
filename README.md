@@ -15,7 +15,7 @@ olarak kaldı — bkz. docs/kararlar.md K-035.)
 
 **Durum:** Faz 1, 2, 4 ve masaüstü arayüzü tamamlandı — sesli döngü, hızlı yol
 yönlendirici, 19 araç, güvenlik motoru, web arama, notlar, hatırlatıcılar ve
-pencere + sistem tepsisi. Faz 3 (mail/takvim) ertelendi.
+terminalli Rust penceresi (`masaustu/`). Faz 3 (mail/takvim) ertelendi.
 
 Ölçülen: sık komutların **%67'si LLM'e hiç gitmiyor** (27 komutluk sette
 27/27 doğru, 0 yanlış araç çağrısı).
@@ -30,9 +30,9 @@ pencere + sistem tepsisi. Faz 3 (mail/takvim) ertelendi.
 ./scripts/install.sh
 ```
 
-`~/.local/bin/jarvis` ve `~/.local/bin/jarvis-gui` komutlarını kurar, uygulama
-menüsüne **JARVIS** girdisini ekler. sudo gerekmez. Bundan sonra depo dizinine
-girmeye gerek yok — menüden ya da terminalden `jarvis-gui` ile açılır.
+Ses motorunu (`jarvis`), pencereyi (`arixsa`, Rust ile derlenir), `arixsa.service`
+kullanıcı servisini ve menüdeki **Arixsa** girdisini kurar. sudo gerekmez, `uv` ve
+`cargo` gerekir. Menüden ya da terminalden `arixsa` ile açılır.
 
 Varsayılan kurulum **düzenlenebilir**: depodaki değişiklikler anında geçerli
 olur. Depoyu taşımayı düşünüyorsan `./scripts/install.sh --sabit` kullan.
@@ -57,15 +57,15 @@ sudo pacman -S rust && cargo install kdotool
 ### 3. Geliştirme ortamı (yalnızca kodu değiştireceksen)
 
 ```bash
-uv sync --all-extras          # NVIDIA yoksa: --extra gui --extra router --extra yerel
+uv sync --all-extras          # NVIDIA yoksa: --extra router --extra yerel
 ```
 
-`gui` arayüzü (PySide6), `router` hızlı yolu (fastembed), `yerel` sesi
+`router` hızlı yolu (fastembed), `yerel` sesi
 (faster-whisper + piper-tts), `gpu` whisper'ı karta taşır.
 
 > **`--all-extras` kullan, tek tek ekleme.** `uv sync --extra X` ortamı *tam
 > olarak* varsayılan+X yapar ve saymadığın her ekstrayı **siler**. Örneğin
-> `uv sync --extra gui --extra router`, `yerel`i kaldırır — JARVIS açılışta
+> `uv sync --extra router`, `yerel`i kaldırır — JARVIS açılışta
 > `No module named 'piper'` / `'faster_whisper'` verir, paket dün kuruluyken bile.
 
 Python 3.11 sabitlenmiştir ve `uv` kendi kopyasını indirir — sistem Python'una
@@ -94,7 +94,7 @@ uv run python -m piper.download_voices tr_TR-dfki-medium \
 ```
 
 (Paketler adım 3'teki `--all-extras` ile zaten geldi; burada tekrar
-`uv sync --extra yerel` çalıştırma — `gui` ve `router`'ı söker.)
+`uv sync --extra yerel` çalıştırma — `router` ve `gpu`'ı söker.)
 
 Whisper `small` modeli ilk çalıştırmada kendiliğinden iniyor (~480MB). Gerçek
 mikrofon kaydında ölçülen: STT 2.3 sn, TTS 0.15 sn. `base` daha hızlı ama
@@ -127,37 +127,17 @@ Neyin eksik olduğunu tek ekranda gösterir ve her eksik için düzeltme komutun
 
 ### Arayüz
 
-Uygulama menüsünden **JARVIS**, ya da:
+Uygulama menüsünden **Arixsa** ya da terminalden `arixsa`. Solda ajanlar, terminaller ve
+kaynak denetimi, ortada terminal, sağda Arixsa. Kısayollar alt çubuktaki klavye simgesinde.
 
-```bash
-jarvis-gui          # pencereyi aç
-jarvis-gui --gizli  # tepsiye küçültülmüş başlat
-```
+Sağ panelde küre motorun durumunu gösterir: dinlerken **mikrofonun gerçek seviyesiyle**
+dalgalanır. Küreye basmak (ya da terminal dışında `Ctrl+Space`) uyandırma kelimesi olmadan
+dinletir. Mikrofon düğmesi "Hey Arixsa" dinlemesini duraklatır, güç düğmesi motoru kapatır.
 
-Siyah beyaz enstrüman paneli, üç sekme:
+Ses motoru pencereden ayrı bir servistir. Pencere açılırken onu başlatır; pencereyi
+kapatınca **motor çalışmayı sürdürür**, "Hey Arixsa" yanıt verir.
 
-| Sekme | İçerik |
-|---|---|
-| **KONUŞMA** | solda çekirdek + mikrofon izi + oturum sayaçları, ortada konuşma akışı, sağda son turun ölçümü |
-| **ARAÇLAR** | 19 aracın tamamı, risk seviyesi ve onay davranışıyla |
-| **SİSTEM** | anahtarlar, sistem araçları, etkin yapılandırma — `jarvis --check`'in penceredeki hâli |
-
-**Çekirdek** (soldaki yüz) süs değil, üç kanallı gösterge: göz açıklığı aşamayı,
-hâle yarıçapı **mikrofonun gerçek genliğini**, ağız çizgisi konuşmayı gösterir.
-Odanın öbür ucundan ne olup bittiği okunur.
-
-**AŞAMALAR** paneli turun 2000ms bütçesinin nereye gittiğini çubuklarla gösterir —
-uydurma istatistik değil, `TurnTimer`'ın gerçek ölçümü. Yavaşlığın stt'de mi
-beyinde mi olduğu tahmin edilmez, görülür.
-
-Kısayollar: `Ctrl+Space` bas-konuş · `Ctrl+1/2/3` sekme · `Ctrl+L` temizle ·
-`Ctrl+Q` çıkış.
-
-Pencereyi kapatmak JARVIS'i **kapatmaz**, tepsiye küçültür; tepsi simgesinin
-rengi durumu gösterir. Gerçekten çıkmak: tepsi menüsü → Çıkış, ya da `Ctrl+Q`.
-
-**Anahtar olmadan da açılır:** sesli mod kapalıysa uyarı şeridi çıkar, metin
-kutusu çalışmaya devam eder.
+**Anahtar olmadan da açılır:** sesli mod kapalıysa panel bunu yazar, yazı kutusu çalışır.
 
 ### Komut satırı
 
@@ -168,12 +148,12 @@ jarvis --check            # ön uçuş kontrolü
 jarvis --log-level DEBUG  # ayrıntılı log
 ```
 
-Arka planda sürekli çalışması için:
+Ses motoru servisi:
 
 ```bash
-cp scripts/jarvis.service ~/.config/systemd/user/
-systemctl --user enable --now jarvis
-journalctl --user -u jarvis -f
+systemctl --user enable arixsa      # girişte kendiliğinden başlasın
+systemctl --user stop arixsa        # kapat
+journalctl --user -u arixsa -f      # günlük
 ```
 
 ### Örnek komutlar
@@ -306,9 +286,9 @@ src/jarvis/
   tools/    registry (onay kapısı), desktop, files (yol doğrulama),
             shell (beyaz liste), notes (not + hatırlatıcı)
   security/ policy (risk), confirm (kdialog), sanitize (içerik sarmalama)
-  ui/       gui (giriş noktası), pencere, sayfalar (3 sekme),
-            cekirdek (canlı yüz/osiloskop), parcalar, tema, fonts/
-  olaylar.py    çekirdek → arayüz olay veriyolu (Qt'den bağımsız)
+  olaylar.py    çekirdek → arayüz olay veriyolu
+  servis.py     `jarvis --servis`: motoru yerel soketle pencereye bağlar
   reminders.py  hatırlatıcı deposu + arka plan bildirim döngüsü
+masaustu/   pencere (Rust): terminaller, kaynak denetimi, Arixsa paneli
 docs/       kararlar.md
 ```

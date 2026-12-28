@@ -439,21 +439,14 @@ def _kontrol_mcp(cfg: Config) -> list[Sonuc]:
 
 
 def _kontrol_arayuz() -> list[Sonuc]:
-    """Arayüz isteğe bağlı — eksikliği hata değil, uyarı."""
-    try:
-        import PySide6  # noqa: F401
-        import qasync  # noqa: F401
-    except ImportError:
-        return [
-            Sonuc("uyarı", "Masaüstü arayüzü", "PySide6/qasync yok — yalnızca CLI",
-                  "uv sync --extra gui --extra router")
-        ]
-
-    masaustu = Path.home() / ".local/share/applications/jarvis.desktop"
-    kayitli = "uygulama menüsünde" if masaustu.is_file() else "menüye eklenmemiş"
+    """Pencere isteğe bağlı: motor onsuz da çalışır. Eksikliği hata değil, uyarı."""
+    pencere = Path.home() / ".local/bin/arixsa"
+    birim = Path.home() / ".config/systemd/user/arixsa.service"
     return [
-        Sonuc("ok", "Masaüstü arayüzü", f"hazır, {kayitli}",
-              "./scripts/install-desktop.sh")
+        Sonuc("ok", "Masaüstü penceresi", str(pencere)) if os.access(pencere, os.X_OK)
+        else Sonuc("uyarı", "Masaüstü penceresi", "kurulu değil", "./scripts/install.sh"),
+        Sonuc("ok", "Ses motoru servisi", birim.name) if birim.is_file()
+        else Sonuc("uyarı", "Ses motoru servisi", "kurulu değil", "./scripts/install.sh"),
     ]
 
 

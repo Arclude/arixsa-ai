@@ -26,6 +26,8 @@ pub enum Kisayol {
     /// Terminal odaktayken kabuğundur: Claude Code'da "arka plana al".
     SolPanelTerminalDisi,
     Arixsa,
+    /// Terminal odaktayken programındır (Emacs, tmux).
+    Konus,
     Ara,
     Yazi(Option<f32>),
     Sade,
@@ -35,7 +37,7 @@ pub enum Kisayol {
 
 impl Kisayol {
     pub fn terminalin(self) -> bool {
-        matches!(self, Kisayol::SolPanelTerminalDisi | Kisayol::Liste)
+        matches!(self, Kisayol::SolPanelTerminalDisi | Kisayol::Liste | Kisayol::Konus)
     }
 
     /// Basılı tutunca yinelenir.
@@ -54,6 +56,7 @@ pub fn bul(yalin: &Key, tus: &Key, fiziksel: Physical, m: Modifiers) -> Option<K
     let shift = m.shift();
     if let Key::Named(ad) = yalin {
         return Some(match ad {
+            Named::Space if !shift => Konus,
             Named::Tab => SekmeKay(if shift { -1 } else { 1 }),
             Named::ArrowLeft if shift => Komsu(Yon::Sol),
             Named::ArrowRight if shift => Komsu(Yon::Sag),
@@ -134,6 +137,7 @@ pub const LISTE: [&[Bolum]; 2] = [
                 ("Ctrl G", "Kaynak denetimi"),
                 ("Ctrl Shift B", "Sol panel"),
                 ("Ctrl I", "Arixsa'ya yaz"),
+                ("Ctrl Space", "Bas-konuş (terminal dışında)"),
                 ("Ctrl Shift Z", "Sade görünüm"),
                 ("Ctrl + - 0", "Yazı boyutu"),
                 ("Ctrl K", "Bu liste (terminal dışında)"),

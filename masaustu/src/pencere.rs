@@ -25,6 +25,7 @@ use crate::kaynak::{self, Kaynak};
 use crate::kisayol::{self, Kisayol, Yon};
 use crate::kullanim::{self, Hal, Oturum, Ozet, kisa};
 use crate::kure::{Asama, Kure};
+use crate::motor::{self, Haber};
 use crate::serit::{self, ipucu_yonlu, nokta};
 use crate::simge::{Simge, renkli, simge};
 use crate::tema;
@@ -41,6 +42,8 @@ const BOSLUK: f32 = 2.0;
 /// Yan kartların pencere kenarından ve ortadan uzaklığı.
 const KENAR: f32 = 8.0;
 const PUNTO: f32 = 13.5;
+/// Motorun soketini açması beklenen en uzun süre.
+const MOTOR_SURE: Duration = Duration::from_secs(12);
 
 struct Acik {
     uc: Arc<Uc>,
@@ -82,10 +85,51 @@ impl Sekme {
     }
 }
 
-struct Satir {
-    benden: bool,
-    metin: String,
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kimden {
+    Ben,
+    /// Cevabı veren ve süresi `Satir::alt`ta.
+    Arixsa,
+    Bilgi,
+    Hata,
 }
+
+struct Satir {
+    kimden: Kimden,
+    metin: String,
+    alt: String,
+}
+
+impl Satir {
+    fn yeni(h: Haber) -> Option<Satir> {
+        let (kimden, metin, alt) = match h {
+            Haber::Kullanici { metin } => (Kimden::Ben, metin, String::new()),
+            Haber::Cevap { metin, kaynak, ayrinti, sure_ms } => {
+                // Hızlı yolda ayrıntı iç bir eşleşme bilgisidir.
+                let kim = if kaynak == "HIZLI_YOL" { "hızlı yol".into() } else { ayrinti };
+                let sure = (sure_ms >= 100).then(|| format!("{:.1} sn", sure_ms as f32 / 1000.0).replace('.', ","));
+                let alt = [Some(kim), sure].into_iter().flatten().filter(|s| !s.is_empty());
+                (Kimden::Arixsa, metin, alt.collect::<Vec<_>>().join(", "))
+            }
+            Haber::Bilgi { metin } => (Kimden::Bilgi, metin, String::new()),
+            Haber::Hata { metin } => (Kimden::Hata, metin, String::new()),
+            _ => return None,
+        };
+        Some(Satir { kimden, metin, alt })
+    }
+}
+
+/// Ses motorunun durumu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Motor {
+    Kapali,
+    /// Başlatıldı ya da bağlanıldı ama modeller yükleniyor.
+    Aciliyor,
+    Acik { sesli: bool },
+}
+
+/// Sohbette tutulan en çok ileti.
+const SOHBET_BOYU: usize = 200;
 
 struct Pencere {
     secenek: Secenek,
@@ -98,6 +142,12 @@ struct Pencere {
     giris: String,
     sohbet: Vec<Satir>,
     asama: Asama,
+    seviye: f32,
+    motor: Motor,
+    /// Motor başlatılırken bağlantı gelmezse "kapalı"ya dönülecek an.
+    motor_son: Option<Instant>,
+    /// "Hey Arixsa" dinleniyor.
+    dinleme: bool,
     /// Sol panel ve sağdaki Arixsa.
     kenarlar: bool,
     sag_acik: bool,
@@ -169,13 +219,20 @@ enum Mesaj {
     Gonder,
     Tiklandi,
     SohbetOdagi(bool),
-    AsamaDegistir,
+    Motor(Haber),
+    MotorBaslat,
+    MotorKapat,
+    Konus,
+    Dinle(bool),
     Yokla,
     Goruntu,
     GoruntuAlindi(window::Screenshot),
 }
 
 pub fn calistir(secenek: Secenek) -> iced::Result {
+    if secenek.goruntu.is_none() {
+        motor::baslat();
+    }
     let boyut = secenek.boyut.unwrap_or((1440.0, 860.0));
     let mut app = iced::application(
         move || Pencere::yeni(secenek.clone()),
@@ -225,7 +282,11 @@ impl Pencere {
             sohbette: false,
             giris: String::new(),
             sohbet: Vec::new(),
-            asama: (0..secenek.asama).fold(Asama::Bekliyor, |a, _| a.sonraki()),
+            asama: Asama::Bekliyor,
+            seviye: 0.0,
+            motor: Motor::Aciliyor,
+            motor_son: Some(Instant::now() + MOTOR_SURE),
+            dinleme: true,
             kenarlar: true,
             sag_acik: true,
             sade: false,
@@ -640,13 +701,11 @@ impl Pencere {
             }
             Mesaj::Giris(s) => self.giris = s,
             Mesaj::Gonder => {
-                let metin = std::mem::take(&mut self.giris).trim().to_owned();
-                if !metin.is_empty() {
-                    self.sohbet.push(Satir { benden: true, metin });
-                    self.sohbet.push(Satir {
-                        benden: false,
-                        metin: "Ses motoru bu pencereye henüz bağlı değil.".into(),
-                    });
+                // Motor iletiyi geri bildirince sohbete düşer. Tur sürerken yazı kutuda bekler.
+                let metin = self.giris.trim();
+                let hazir = matches!(self.motor, Motor::Acik { .. }) && self.asama == Asama::Bekliyor;
+                if hazir && !metin.is_empty() && motor::yaz(metin) {
+                    self.giris.clear();
                 }
             }
             Mesaj::Tiklandi => {
@@ -657,8 +716,19 @@ impl Pencere {
                 ]);
             }
             Mesaj::SohbetOdagi(o) => self.sohbette = o,
-            Mesaj::AsamaDegistir => self.asama = self.asama.sonraki(),
+            Mesaj::Motor(h) => self.motor_haberi(h),
+            Mesaj::MotorBaslat => {
+                motor::baslat();
+                self.motor = Motor::Aciliyor;
+                self.motor_son = Some(Instant::now() + MOTOR_SURE);
+            }
+            Mesaj::MotorKapat => motor::kapat(),
+            Mesaj::Konus => motor::konus(),
+            Mesaj::Dinle(acik) => motor::dinle(acik),
             Mesaj::Yokla => {
+                if self.motor_son.take_if(|t| Instant::now() > *t).is_some() {
+                    self.motor = Motor::Kapali;
+                }
                 self.uyari.take_if(|(_, _, t)| t.elapsed() > Duration::from_secs(6));
                 for a in self.uclar.values_mut() {
                     a.surec = a.uc.on_plan();
@@ -680,6 +750,47 @@ impl Pencere {
             }
         }
         Task::none()
+    }
+
+    fn motor_haberi(&mut self, h: Haber) {
+        match h {
+            Haber::Durum { asama, dinleme, hazir, sesli, eksik, gecmis } => {
+                self.motor_son = None;
+                self.asama = asama.into();
+                self.dinleme = dinleme;
+                self.motor = if hazir { Motor::Acik { sesli } } else { Motor::Aciliyor };
+                self.sohbet = gecmis.into_iter().filter_map(Satir::yeni).collect();
+                if hazir && !sesli {
+                    self.eksigi_yaz(&eksik);
+                }
+            }
+            Haber::Hazir { sesli, eksik } => {
+                self.motor = Motor::Acik { sesli };
+                if !sesli {
+                    self.eksigi_yaz(&eksik);
+                }
+            }
+            Haber::Koptu => {
+                (self.asama, self.seviye) = (Asama::Bekliyor, 0.0);
+                // Yeni istenen başlatmanın bağlantısı bekleniyor olabilir.
+                if self.motor_son.is_none() {
+                    self.motor = Motor::Kapali;
+                }
+            }
+            Haber::Asama { asama } => (self.asama, self.seviye) = (asama.into(), 0.0),
+            Haber::Seviye { seviye } => self.seviye = seviye,
+            Haber::Dinleme { acik } => self.dinleme = acik,
+            h => {
+                self.sohbet.extend(Satir::yeni(h));
+                let fazla = self.sohbet.len().saturating_sub(SOHBET_BOYU);
+                self.sohbet.drain(..fazla);
+            }
+        }
+    }
+
+    fn eksigi_yaz(&mut self, eksik: &[String]) {
+        let metin = format!("Sesli mod kapalı, eksik: {}. Yazarak kullanabilirsiniz.", eksik.join(", "));
+        self.sohbet.push(Satir { kimden: Kimden::Hata, metin, alt: String::new() });
     }
 
     /// Klavye terminalde: önünde ya da yanında yazılan başka bir şey yok.
@@ -756,6 +867,7 @@ impl Pencere {
                 (self.sag_acik, self.sohbette, self.kisayollar) = (true, true, false);
                 return gorev.chain(operation::focus(SOHBET));
             }
+            Kisayol::Konus => motor::konus(),
             Kisayol::Ara if self.grafik_kok().is_some() => {
                 let gorev = self.sohbetten_cik();
                 self.kaynak.ekrani_kapat();
@@ -805,6 +917,7 @@ impl Pencere {
         Subscription::batch([
             Subscription::run(uc::olaylar).map(|(no, o)| Mesaj::UcOlay(no, o)),
             Subscription::run(kullanim::akis).map(Mesaj::Kullanim),
+            Subscription::run(motor::akis).map(Mesaj::Motor),
             iced::time::every(Duration::from_millis(1000)).map(|_| Mesaj::Yokla),
             event::listen_with(|olay, durum, _| match olay {
                 Event::Keyboard(keyboard::Event::KeyPressed {
@@ -1253,26 +1366,35 @@ impl Pencere {
     }
 
     fn sag(&self) -> Element<'_, Mesaj> {
-        let kure = button(shader(Kure { asama: self.asama, seviye: 0.35 }).width(Fill).height(300))
+        // Küreye basınca "Hey Arixsa" demeden dinler.
+        let konusulur = self.motor == Motor::Acik { sesli: true } && self.asama == Asama::Bekliyor;
+        let kure = button(shader(Kure { asama: self.asama, seviye: self.seviye }).width(Fill).height(300))
             .padding(0)
             .style(|_, _| button::Style::default())
-            .on_press(Mesaj::AsamaDegistir);
+            .on_press_maybe(konusulur.then_some(Mesaj::Konus));
         let satirlar = self.sohbet.iter().map(|s| {
-            let kutu = container(text(&s.metin).size(14)).padding([8, 12]).max_width(260);
-            if s.benden {
-                container(kutu.style(|_| {
-                    container::Style::default().background(tema::KADEME_UST).border(border::rounded(10))
-                }))
+            let yazi = |renk| text(&s.metin).size(14).color(renk);
+            match s.kimden {
+                Kimden::Ben => container(
+                    container(yazi(tema::METIN)).padding([8, 12]).max_width(260).style(|_| {
+                        container::Style::default().background(tema::KADEME_UST).border(border::rounded(10))
+                    }),
+                )
                 .align_right(Fill)
-                .into()
-            } else {
-                container(kutu.padding([2, 2])).width(Fill).into()
+                .into(),
+                Kimden::Arixsa => column![yazi(tema::METIN)]
+                    .push((!s.alt.is_empty()).then(|| text(&s.alt).size(11).color(tema::SOLUK)))
+                    .spacing(3)
+                    .width(Fill)
+                    .into(),
+                Kimden::Bilgi => text(&s.metin).size(12).color(tema::SOLUK_ACIK).width(Fill).into(),
+                Kimden::Hata => text(&s.metin).size(13).color(tema::KIRMIZI).width(Fill).into(),
             }
         });
         column![
             kure,
-            container(asama_rozeti(self.asama)).center_x(Fill),
-            scrollable(column(satirlar).spacing(10).padding([14, 14])).style(|_, d| ince_kaydirma(d)).anchor_bottom().height(Fill),
+            self.motor_satiri(),
+            scrollable(column(satirlar).spacing(12).padding([14, 14])).style(|_, d| ince_kaydirma(d)).anchor_bottom().height(Fill),
             container(
                 text_input("Arixsa'ya yazın", &self.giris)
                     .id(SOHBET)
@@ -1298,6 +1420,52 @@ impl Pencere {
             )
             .padding(12),
         ]
+        .into()
+    }
+
+    /// Kürenin altında motorun durumu; açıkken iki yanında mikrofon ve kapatma.
+    fn motor_satiri(&self) -> Element<'_, Mesaj> {
+        let not = |s: &'static str| text(s).size(12).color(tema::SOLUK_ACIK);
+        let sesli = match self.motor {
+            Motor::Acik { sesli } => sesli,
+            Motor::Aciliyor => return container(not("Ses motoru açılıyor…").height(32)).center_x(Fill).into(),
+            Motor::Kapali => {
+                let ac = button(text("Ses motorunu başlat").size(13).font(tema::SANS_KALIN))
+                    .padding([8, 18])
+                    .style(|_, d| ana_dugme(d))
+                    .on_press(Mesaj::MotorBaslat);
+                return container(column![ac, not("\"Hey Arixsa\" şu an dinlenmiyor.")].spacing(8).align_x(Alignment::Center))
+                    .center_x(Fill)
+                    .into();
+            }
+        };
+        let (s, ad) = if self.dinleme {
+            (Simge::Mikrofon, "\"Hey Arixsa\" dinlemesini duraklat")
+        } else {
+            (Simge::MikrofonKapali, "\"Hey Arixsa\" dinlemesini aç")
+        };
+        let bilgi = match (sesli, self.asama) {
+            (false, _) => "Yalnızca yazarak",
+            (_, Asama::Bekliyor) if self.dinleme => "\"Hey Arixsa\" deyin ya da küreye basın",
+            (_, Asama::Bekliyor) => "Duraklatıldı, küreye basıp konuşabilirsiniz",
+            _ => "",
+        };
+        let mikrofon: Element<_> = if sesli {
+            simge_dugmesi(s, ad, "", Mesaj::Dinle(!self.dinleme))
+        } else {
+            space().width(30).into()
+        };
+        column![
+            row![
+                mikrofon,
+                container(asama_rozeti(self.asama)).center_x(Fill),
+                simge_dugmesi(Simge::Guc, "Ses motorunu kapat", "", Mesaj::MotorKapat),
+            ]
+            .align_y(Alignment::Center),
+            container(not(bilgi)).center_x(Fill),
+        ]
+        .spacing(6)
+        .padding([0, 12])
         .into()
     }
 }

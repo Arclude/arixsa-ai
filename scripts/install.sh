@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# JARVIS'i bilgisayara kurar: ~/.local/bin altına komutlar + uygulama menüsü girdisi.
+# Arixsa'yı bilgisayara kurar: ses motoru (Python), pencere (Rust), systemd kullanıcı
+# servisi ve uygulama menüsü girdisi.
 # sudo GEREKMEZ — her şey ~/.local altında.
 #
 #   ./scripts/install.sh            kur (projenin .venv'i: depodaki değişiklikler anında geçerli)
@@ -11,8 +12,15 @@ set -euo pipefail
 KOK="$(cd "$(dirname "$0")/.." && pwd)"
 UYGULAMALAR="$HOME/.local/share/applications"
 SIMGELER="$HOME/.local/share/icons/hicolor/scalable/apps"
-MASAUSTU="$UYGULAMALAR/jarvis.desktop"
-SIMGE="$SIMGELER/jarvis.svg"
+MASAUSTU="$UYGULAMALAR/arixsa.desktop"
+SIMGE="$SIMGELER/arixsa.svg"
+BIRIMLER="$HOME/.config/systemd/user"
+BIRIM="$BIRIMLER/arixsa.service"
+
+# K-048 öncesindeki Qt arayüzünün kalıntıları
+eskiyi_kaldir() {
+  rm -f "$HOME/.local/bin/jarvis-gui" "$UYGULAMALAR/jarvis.desktop" "$SIMGELER/jarvis.svg"
+}
 
 yeşil() { printf '\033[32m%s\033[0m\n' "$*"; }
 sarı()  { printf '\033[33m%s\033[0m\n' "$*"; }
@@ -22,8 +30,12 @@ başlık() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 # --------------------------------------------------------------------------- #
 if [[ "${1:-}" == "--kaldir" ]]; then
   başlık "Kaldırılıyor"
+  systemctl --user disable --now arixsa.service 2>/dev/null || true
+  rm -f "$BIRIM"
+  systemctl --user daemon-reload || true
   uv tool uninstall jarvis 2>/dev/null || true
-  rm -f "$HOME/.local/bin/jarvis" "$HOME/.local/bin/jarvis-gui"
+  rm -f "$HOME/.local/bin/jarvis" "$HOME/.local/bin/arixsa"
+  eskiyi_kaldir
   yeşil "  ✓ komutlar kaldırıldı"
   rm -f "$MASAUSTU" "$SIMGE"
   update-desktop-database "$UYGULAMALAR" 2>/dev/null || true
@@ -39,21 +51,27 @@ if ! command -v uv &>/dev/null; then
   exit 1
 fi
 
+export PATH="$PATH:$HOME/.cargo/bin"
+if ! command -v cargo &>/dev/null; then
+  kırmızı "cargo bulunamadı (pencereyi derlemek için). Kurulum: https://rustup.rs"
+  exit 1
+fi
+
 # Yapılandırmanın kullandığı her eklenti kurulmalı — yoksa JARVIS
 # "faster-whisper kurulu değil" diye her turda düşer (K-032).
-EKLER=(--extra gui --extra router --extra yerel --extra mcp)
+EKLER=(--extra router --extra yerel --extra mcp)
 if command -v nvidia-smi >/dev/null 2>&1; then
   EKLER+=(--extra gpu)   # whisper'ı GPU'da koşturan cuDNN/cuBLAS (~1,2 GB)
 fi
 
 # --------------------------------------------------------------------------- #
 if [[ "${1:-}" == "--sabit" ]]; then
-  başlık "1/3  Komutlar kuruluyor  (sabit — depo taşınsa da çalışır, değişiklik için yeniden kur)"
+  başlık "1/4  Ses motoru kuruluyor  (sabit — depo taşınsa da çalışır, değişiklik için yeniden kur)"
   # Ayrı bir uv tool ortamı: `uv sync` bunu GÜNCELLEMEZ, eklentileri burada ver.
   EKLER_VIRGUL="$(printf '%s\n' "${EKLER[@]}" | grep -v -- --extra | paste -sd,)"
   uv tool install --force "$KOK[$EKLER_VIRGUL]"
 else
-  başlık "1/3  Komutlar kuruluyor  (düzenlenebilir — projenin .venv'i kullanılır)"
+  başlık "1/4  Ses motoru kuruluyor  (düzenlenebilir — projenin .venv'i kullanılır)"
   # Varsayılan: menü kısayolu projenin KENDİ .venv'ini kullanır. Eskiden ayrı bir
   # `uv tool` ortamı kuruluyordu; `uv sync` onu güncellemediği için ikisi
   # birbirinden kopuyordu ve menüden açılan JARVIS eksik paketle çalışıyordu.
@@ -67,17 +85,19 @@ else
   fi
   mkdir -p "$HOME/.local/bin"
   ln -sf "$KOK/.venv/bin/jarvis" "$HOME/.local/bin/jarvis"
-  ln -sf "$KOK/.venv/bin/jarvis-gui" "$HOME/.local/bin/jarvis-gui"
 fi
 
-CALISTIR="$HOME/.local/bin/jarvis-gui"
-if [[ ! -x "$CALISTIR" ]]; then
-  kırmızı "  ✗ $CALISTIR oluşmadı."
-  kırmızı "    'uv tool dir' ve 'uv tool list' çıktısına bak."
-  exit 1
+CALISTIR="$HOME/.local/bin/arixsa"
+
+başlık "2/4  Pencere derleniyor"
+(cd "$KOK/masaustu" && cargo build --release)
+if [[ "${1:-}" == "--sabit" ]]; then
+  install -m 755 "$KOK/masaustu/target/release/arixsa" "$CALISTIR"
+else
+  ln -sf "$KOK/masaustu/target/release/arixsa" "$CALISTIR"
 fi
-yeşil "  ✓ jarvis-gui  → $CALISTIR"
-yeşil "  ✓ jarvis      → $HOME/.local/bin/jarvis"
+yeşil "  ✓ arixsa  → $CALISTIR"
+yeşil "  ✓ jarvis  → $HOME/.local/bin/jarvis"
 
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) yeşil "  ✓ ~/.local/bin PATH'te" ;;
@@ -86,30 +106,30 @@ case ":$PATH:" in
 esac
 
 # --------------------------------------------------------------------------- #
-başlık "2/3  Uygulama menüsüne ekleniyor"
+başlık "3/4  Servis ve uygulama menüsü"
 
-mkdir -p "$UYGULAMALAR" "$SIMGELER"
-cp "$KOK/src/jarvis/ui/jarvis.svg" "$SIMGE"
+mkdir -p "$UYGULAMALAR" "$SIMGELER" "$BIRIMLER"
+eskiyi_kaldir
+# Motoru pencere başlatır; girişte kendiliğinden açılması için `enable` ayrıca verilir.
+install -m 644 "$KOK/scripts/arixsa.service" "$BIRIM"
+systemctl --user daemon-reload
+yeşil "  ✓ $BIRIM"
+cp "$KOK/masaustu/simgeler/arixsa.svg" "$SIMGE"
 
 cat > "$MASAUSTU" <<UNIT
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=ARIXSA
+Name=Arixsa
 GenericName=Sesli Asistan
-Comment=Türkçe sesli AI masaüstü asistanı
+Comment=Sesli asistan, terminaller ve yapay zekâ ajanları
 Exec=$CALISTIR
-Icon=jarvis
+Icon=arixsa
 Terminal=false
 Categories=Utility;Accessibility;
 Keywords=sesli;asistan;arixsa;jarvis;voice;assistant;ses;
 StartupNotify=true
-StartupWMClass=jarvis-gui
-Actions=Gizli;
-
-[Desktop Action Gizli]
-Name=Tepside başlat
-Exec=$CALISTIR --gizli
+StartupWMClass=arixsa
 UNIT
 
 chmod 644 "$MASAUSTU"
@@ -119,18 +139,13 @@ yeşil "  ✓ $MASAUSTU"
 yeşil "  ✓ $SIMGE"
 
 # --------------------------------------------------------------------------- #
-başlık "3/3  Durum"
+başlık "4/4  Durum"
 
-SECRETS="$HOME/.config/jarvis/secrets.env"
-if [[ -f "$SECRETS" ]] && grep -qE '^ANTHROPIC_API_KEY=.+' "$SECRETS"; then
-  yeşil "  ✓ API anahtarları tanımlı — sesli mod açılabilir"
-else
-  sarı "  ⚠ API anahtarları yok — pencere yalnızca metin modunda çalışacak"
-  sarı "    (hızlı yol komutları yine çalışır: 'saat kaç', 'sesi kıs', …)"
-fi
+"$HOME/.local/bin/jarvis" --quick-check || true
 
 printf '\n'
 yeşil "Kuruldu."
-printf '  Uygulama menüsünde \033[1mARIXSA\033[0m diye aratabilirsin.\n'
-printf '  Terminalden:  \033[1mjarvis-gui\033[0m   ·   \033[1mjarvis --check\033[0m\n'
+printf '  Uygulama menüsünde \033[1mArixsa\033[0m diye aratabilirsin.\n'
+printf '  Terminalden:  \033[1marixsa\033[0m   ·   \033[1mjarvis --check\033[0m\n'
 printf '  Kaldırmak:    ./scripts/install.sh --kaldir\n'
+printf '  Girişte kendiliğinden dinlesin:  \033[1msystemctl --user enable arixsa\033[0m\n'

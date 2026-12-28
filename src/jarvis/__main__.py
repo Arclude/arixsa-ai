@@ -24,6 +24,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="--check ama wake modeli indirmeyi atlar (hızlı)")
     p.add_argument("--text", metavar="KOMUT",
                    help="ses yerine metin komut çalıştır (hata ayıklama)")
+    p.add_argument("--servis", action="store_true",
+                   help="ses motoru: masaüstü penceresi buna bağlanır")
     p.add_argument("--log-level", default=None,
                    choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     return p
@@ -50,6 +52,10 @@ def main() -> int:
     if args.check or args.quick_check:
         from . import preflight
         return preflight.calistir(cfg, hizli=args.quick_check)
+
+    if args.servis:
+        from . import servis
+        return asyncio.run(servis.calistir(cfg))
 
     from .app import Jarvis
 

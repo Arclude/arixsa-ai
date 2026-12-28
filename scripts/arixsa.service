@@ -1,0 +1,23 @@
+[Unit]
+Description=Arixsa ses motoru ("Hey Arixsa")
+# Ses ve masaüstü oturumu hazır olmadan başlamasın
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+# Sürekli çöküyorsa sonsuz döngüye girme
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/jarvis --servis
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+# Arixsa'nın açtığı uygulamalar da bu servisin altındadır; motor durunca kapanmasınlar.
+KillMode=process
+TimeoutStopSec=10
+# Bilerek kum havuzu yok (NoNewPrivileges, PrivateTmp…): açılan uygulamalara da
+# geçerdi, örneğin açılan Konsole'da sudo çalışmazdı.
+
+[Install]
+WantedBy=graphical-session.target

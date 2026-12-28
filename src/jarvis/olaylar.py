@@ -1,6 +1,6 @@
 """Çekirdek → arayüz olay kanalı.
 
-Bu modül **Qt'den bağımsızdır**: `app.py` buraya yayın yapar, arayüz abone olur.
+`app.py` buraya yayın yapar; `servis.py` abone olup pencereye iletir.
 Abone yoksa hiçbir şey olmaz — `uv run jarvis` (CLI) davranışı değişmez.
 
 Tek yönlüdür: olaylar çekirdekten arayüze akar. Arayüzün çekirdeğe komut
@@ -34,16 +34,6 @@ class Asama(Enum):
             Asama.DINLIYOR: "Dinliyor",
             Asama.DUSUNUYOR: "Düşünüyor",
             Asama.KONUSUYOR: "Konuşuyor",
-        }[self]
-
-    @property
-    def renk(self) -> str:
-        """Gösterge rengi (hex). Tepsi simgesi ve durum küresi ortak kullanır."""
-        return {
-            Asama.BEKLIYOR: "#5c5c5c",   # sönük gri — uykuda, nefes alıyor
-            Asama.DINLIYOR: "#d0d0d0",   # açık gri — mikrofon açık
-            Asama.DUSUNUYOR: "#9e9e9e",  # orta gri — çalışıyor
-            Asama.KONUSUYOR: "#ffffff",  # tam beyaz — cevap veriyor
         }[self]
 
 

@@ -10,6 +10,7 @@ mod kaynak;
 mod kisayol;
 mod kullanim;
 mod kure;
+mod motor;
 mod pencere;
 mod serit;
 mod simge;
@@ -28,7 +29,6 @@ arixsa [seçenekler] [-e KOMUT ARGÜMAN...]
   --goruntu DOSYA    pencerenin görüntüsünü PPM olarak yazar ve çıkar
   --bekle MS         görüntüden önce beklenecek süre (varsayılan 1500)
   --bol              açılışta ikinci bir bölme açar
-  --asama 0-3        kürenin açılış aşaması
   --sekme N          açılışta N sekme açar
   --degisiklikler    sol panelde git değişiklikleriyle açılır
   --boyut GxY        pencerenin açılış boyutu";
@@ -40,7 +40,6 @@ pub struct Secenek {
     pub goruntu: Option<PathBuf>,
     pub bekle: Option<u64>,
     pub bol: bool,
-    pub asama: u8,
     pub degisiklikler: bool,
     pub sekme: usize,
     pub boyut: Option<(f32, f32)>,
@@ -61,7 +60,6 @@ fn secenekler(mut a: impl Iterator<Item = String>) -> Result<Secenek, String> {
             "--dizin" => s.dizin = Some(deger()?.into()),
             "--goruntu" => s.goruntu = Some(deger()?.into()),
             "--bekle" => s.bekle = Some(deger()?.parse().map_err(|_| "--bekle sayı olmalı")?),
-            "--asama" => s.asama = deger()?.parse().map_err(|_| "--asama 0-3 olmalı")?,
             "--sekme" => s.sekme = deger()?.parse().map_err(|_| "--sekme sayı olmalı")?,
             "--boyut" => {
                 let b = deger()?;
