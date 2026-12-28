@@ -45,6 +45,7 @@ pub fn kutu() -> container::Style {
 
 pub const UC_ZEMIN: Rgb = Rgb { r: 5, g: 5, b: 5 };
 pub const UC_METIN: Rgb = Rgb { r: 0xe0, g: 0xe0, b: 0xe0 };
+pub const UC_BULGU: Rgb = Rgb { r: 0xfb, g: 0xbf, b: 0x24 };
 pub const UC_SECIM: Rgb = Rgb { r: 0x3a, g: 0x3a, b: 0x3a };
 
 const fn beyaz(a: f32) -> Color {

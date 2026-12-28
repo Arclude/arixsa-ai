@@ -1137,3 +1137,16 @@ düğme. Başlıklar Bricolage Grotesque, arayüz Manrope, terminal ve kod JetBr
 - Öne açılan kutular saydam değildir, alttaki yazı görünmez.
 - Terminalin çevresindeki boşluk 2 px kaldı. Arclude logosu kullanılmadı, programın adı Arixsa.
 - Boşta işlemci %3,3; kaynak denetimi açıkken %5.
+
+## K-045 — Kısayollar Arterm'dekilerle aynı
+
+Tuşlar `kisayol.rs`de tek yerde durur, pencerede "Kısayollar" listesi bunlardan çizilir. Ctrl+T/W/D/
+Shift+D/[ ]/Tab/1-9 sekme ve bölme, Ctrl+G kaynak denetimi, Ctrl+Shift+B sol panel, Ctrl+I Arixsa,
+Ctrl+F arama, Ctrl+Shift+Z sade görünüm. Eski Ctrl+Shift+T/W/E/G kalktı.
+
+- Terminal odaktayken Ctrl+B ve Ctrl+K kabuğa gider. Ctrl+C seçim varsa kopyalar, yoksa durdurur;
+  Ctrl+V yapıştırır, panoda yazı yoksa tuş programa geçer (Claude Code'a resim).
+- Bedeli Arterm'deki gibi: Ctrl+D, Ctrl+W, Ctrl+T, Ctrl+F, Ctrl+G ve Ctrl+[ kabuğa ulaşmaz.
+- Arixsa'da karşılığı olmayanlar (Ctrl+P, E, J, R, virgül, Ctrl+Shift+P/F/E) boş bırakıldı. Ctrl'li
+  olanlar kabuğa gider; böylece Ctrl+R geçmiş araması çalışır.
+- Terminal araması Alacritty'nin aramasıdır: küçük harfle yazınca büyük-küçük ayırmaz.

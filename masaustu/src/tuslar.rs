@@ -73,12 +73,16 @@ fn adli(ad: Named, m: Modifiers, kip: TermMode) -> Option<Vec<u8>> {
         // Shift+Enter: Claude Code ve benzerleri bunu "yeni satır" sayar.
         Named::Enter if m.shift() => "\x1b\r".into(),
         Named::Enter => alt("\r"),
-        Named::Backspace if m.control() => alt("\x08"),
+        // Sözcük siler.
+        Named::Backspace if m.control() => alt("\x17"),
         Named::Backspace => alt("\x7f"),
         Named::Tab if m.shift() => "\x1b[Z".into(),
         Named::Tab => alt("\t"),
         Named::Escape => alt("\x1b"),
         Named::Space if m.control() => alt("\0"),
+        // Kabukta sözcük sözcük ilerler; tam ekran programlar tuşun kendisini bekler.
+        Named::ArrowLeft if m == Modifiers::ALT && !kip.contains(TermMode::ALT_SCREEN) => "\x1bb".into(),
+        Named::ArrowRight if m == Modifiers::ALT && !kip.contains(TermMode::ALT_SCREEN) => "\x1bf".into(),
         Named::ArrowUp => ok('A'),
         Named::ArrowDown => ok('B'),
         Named::ArrowRight => ok('C'),
@@ -143,6 +147,14 @@ mod testler {
     }
     fn ozel(ad: Named, m: Modifiers, kip: TermMode) -> Vec<u8> {
         kodla(&Key::Named(ad), Physical::Code(Code::KeyA), None, m, kip).unwrap()
+    }
+
+    #[test]
+    fn sozcuk_tuslari() {
+        let b = TermMode::empty();
+        assert_eq!(ozel(Named::Backspace, Modifiers::CTRL, b), b"\x17");
+        assert_eq!(ozel(Named::ArrowLeft, Modifiers::ALT, b), b"\x1bb");
+        assert_eq!(ozel(Named::ArrowLeft, Modifiers::ALT, TermMode::ALT_SCREEN), b"\x1b[1;3D");
     }
 
     #[test]

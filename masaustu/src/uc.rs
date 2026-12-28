@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Point, Side};
+use alacritty_terminal::index::{Boundary, Column, Direction, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::tty;
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -97,6 +98,8 @@ pub struct Uc {
     pub term: Arc<FairMutex<Term<Vekil>>>,
     /// Ekranda görünen bir şey değiştikçe artar; çizici eski kareyi buna bakıp yeniden kullanır.
     nesil: AtomicU64,
+    /// Seçim aramanın bulduğu yerdir, belirgin çizilir.
+    pub bulgu: AtomicBool,
     bekliyor: Arc<AtomicBool>,
     gonderici: EventLoopSender,
     /// Gerçek boyut belli olana dek çıktı okunmaz; yoksa ilk satırlar yanlış
@@ -140,6 +143,7 @@ impl Uc {
             no,
             term,
             nesil: AtomicU64::new(1),
+            bulgu: AtomicBool::new(false),
             bekliyor,
             gonderici,
             dongu: Mutex::new(Some(dongu)),
@@ -217,6 +221,7 @@ impl Uc {
         let mut t = self.term.lock();
         let p = Self::nokta(&t, sutun, satir);
         t.selection = Some(Selection::new(tur, p, yan));
+        self.bulgu.store(false, Ordering::Release);
         drop(t);
         self.degisti();
     }
@@ -233,6 +238,44 @@ impl Uc {
 
     pub fn secili(&self) -> Option<String> {
         self.term.lock().selection_to_string().filter(|s| !s.is_empty())
+    }
+
+    pub fn secimi_birak(&self) {
+        self.term.lock().selection = None;
+        self.degisti();
+    }
+
+    /// Metni geçmişle birlikte arar, bulduğunu seçer ve görünür yere getirir. Küçük harfle
+    /// yazılınca büyük-küçük ayrımı yapmaz. `yon`: 1 sonraki, -1 önceki, 0 yazarken yerinde.
+    pub fn ara(&self, metin: &str, yon: i8) -> bool {
+        let kacan: String = metin
+            .chars()
+            .flat_map(|c| r"\.+*?()|[]{}^$#&-~".contains(c).then_some('\\').into_iter().chain([c]))
+            .collect();
+        let mut t = self.term.lock();
+        let bas = t.selection.as_ref().and_then(|s| s.to_range(&t)).map(|s| s.start);
+        let bulunan = RegexSearch::new(&kacan).ok().filter(|_| !metin.is_empty()).and_then(|mut r| {
+            let ilk = Point::new(t.topmost_line(), Column(0));
+            let (yer, taraf) = match (bas, yon) {
+                (Some(b), 1) => (b.add(&*t, Boundary::None, 1), Direction::Right),
+                (Some(b), -1) => (b.sub(&*t, Boundary::None, 1), Direction::Left),
+                (None, -1) => (Point::new(t.bottommost_line(), t.last_column()), Direction::Left),
+                (b, _) => (b.unwrap_or(ilk), Direction::Right),
+            };
+            t.search_next(&mut r, yer, taraf, Side::Left, None)
+        });
+        t.selection = bulunan.as_ref().map(|b| {
+            let mut s = Selection::new(SelectionType::Simple, *b.start(), Side::Left);
+            s.update(*b.end(), Side::Right);
+            s
+        });
+        if let Some(b) = &bulunan {
+            t.scroll_to_point(*b.start());
+        }
+        self.bulgu.store(bulunan.is_some(), Ordering::Release);
+        drop(t);
+        self.degisti();
+        bulunan.is_some()
     }
 
     /// Terminalin sorduğu sorulara (renk, boyut) cevap verir.
@@ -345,6 +388,31 @@ mod testler {
         let uc = sh("printf 'İğne üstü şöyle\\n'; pwd; sleep 5");
         let e = bekle(&uc, |e| e.contains("şöyle\n/"));
         assert!(e.contains("İğne üstü şöyle\n/"), "{e:?}");
+    }
+
+    #[test]
+    fn arama_sirayla_gezer() {
+        let uc = sh("printf 'Elma\\na.b [x]\\narmut elma\\naxb\\nson\\n'; sleep 5");
+        bekle(&uc, |e| e.contains("son"));
+        let yer = || {
+            let t = uc.term.lock();
+            t.selection.as_ref().and_then(|s| s.to_range(&t)).map(|s| (s.start.line.0, s.start.column.0))
+        };
+        assert!(uc.ara("elma", 0));
+        assert_eq!((yer(), uc.secili().as_deref()), (Some((0, 0)), Some("Elma")));
+        // Yazmaya devam edince yerinde kalır, Enter ile gezer, sonda başa döner.
+        uc.ara("elm", 0);
+        assert_eq!(yer(), Some((0, 0)));
+        uc.ara("elma", 1);
+        assert_eq!(yer(), Some((2, 6)));
+        uc.ara("elma", 1);
+        assert_eq!(yer(), Some((0, 0)));
+        uc.ara("elma", -1);
+        assert_eq!(yer(), Some((2, 6)));
+        // Noktalama olduğu gibi aranır.
+        uc.secimi_birak();
+        assert!(uc.ara("a.b [x]", 0) && !uc.ara("yok", 0) && !uc.ara("", 0));
+        assert_eq!(uc.secili(), None);
     }
 
     #[test]

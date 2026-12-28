@@ -7,6 +7,7 @@ mod gorunum;
 mod grafik;
 mod izgara;
 mod kaynak;
+mod kisayol;
 mod kullanim;
 mod kure;
 mod pencere;

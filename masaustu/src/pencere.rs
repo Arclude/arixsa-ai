@@ -20,8 +20,9 @@ use crate::Secenek;
 use crate::arkaplan::arkaplan;
 use crate::altcubuk::{self, Parca};
 use crate::gorunum::{Gorunum, UcMesaj};
-use crate::git;
+use crate::{git, grafik};
 use crate::kaynak::{self, Kaynak};
+use crate::kisayol::{self, Kisayol, Yon};
 use crate::kullanim::{self, Hal, Oturum, Ozet, kisa};
 use crate::kure::{Asama, Kure};
 use crate::serit::{self, ipucu_yonlu, nokta};
@@ -32,6 +33,7 @@ use crate::yazi::YAZILAR;
 
 const SOHBET: &str = "sohbet";
 const SEKMELER: &str = "sekmeler";
+const ARA: &str = "terminalde-ara";
 /// Bütün sol görünümlerde aynı: geçişte alttaki simgeler ve terminal yerinden oynamaz.
 const SOL_EN: f32 = 300.0;
 const SAG_EN: f32 = 320.0;
@@ -100,7 +102,16 @@ struct Pencere {
     giris: String,
     sohbet: Vec<Satir>,
     asama: Asama,
+    /// Sol panel ve sağdaki Arixsa.
     kenarlar: bool,
+    sag_acik: bool,
+    /// Üst şerit, sekmeler ve alt çubuk gizli.
+    sade: bool,
+    kisayollar: bool,
+    /// Terminalde aranan ve bulunup bulunmadığı.
+    ara: Option<(String, bool)>,
+    /// Klavye arama kutusunda.
+    aramada: bool,
     genislik: f32,
     kullanim: Ozet,
     /// Etkin terminalin git dalı.
@@ -135,7 +146,16 @@ enum Mesaj {
     SekmeSec(usize),
     SekmeKay(isize),
     UcSec(UcNo),
-    Komsu(pane_grid::Direction),
+    Kisayol(Kisayol),
+    Kisayollar(bool),
+    Ara(String),
+    AraGit(i8),
+    AramaEnter(bool),
+    AraKapat,
+    AramaOdagi(bool),
+    /// Esc'i bir yazı kutusu ya da terminal aldı.
+    KacisAlindi,
+    PanoYaDaGec(UcNo, Option<String>),
     Boyutla(pane_grid::ResizeEvent),
     Genislik(f32),
     Kullanim(Ozet),
@@ -150,12 +170,10 @@ enum Mesaj {
     Git(PathBuf),
     SekmeTekeri(mouse::ScrollDelta),
     Punto(Option<f32>),
-    Kenarlar,
     Giris(String),
     Gonder,
     Tiklandi,
     SohbetOdagi(bool),
-    SohbeteGec,
     AsamaDegistir,
     Yokla,
     Goruntu,
@@ -214,6 +232,11 @@ impl Pencere {
             sohbet: Vec::new(),
             asama: (0..secenek.asama).fold(Asama::Bekliyor, |a, _| a.sonraki()),
             kenarlar: true,
+            sag_acik: true,
+            sade: false,
+            kisayollar: false,
+            ara: None,
+            aramada: false,
             genislik: secenek.boyut.map_or(1440.0, |b| b.0),
             kullanim: Ozet::default(),
             dal: None,
@@ -441,6 +464,7 @@ impl Pencere {
         let yeni = self.yer();
         if yer != yeni {
             self.menu = None;
+            (self.ara, self.aramada) = (None, false);
             let t = self.kaynak.sekme_degisti(yeni.1.as_deref()).map(Mesaj::Kaynak);
             gorev = Task::batch([gorev, t]);
         }
@@ -472,6 +496,9 @@ impl Pencere {
             Mesaj::Uc(UcMesaj::Sec(s)) => return clipboard::write_primary(s),
             Mesaj::Uc(UcMesaj::Yapistir(no)) => {
                 return clipboard::read().map(move |s| Mesaj::Pano(no, s));
+            }
+            Mesaj::Uc(UcMesaj::YapistirYaDaGec(no)) => {
+                return clipboard::read().map(move |s| Mesaj::PanoYaDaGec(no, s));
             }
             Mesaj::Uc(UcMesaj::YapistirSecim(no)) => {
                 return clipboard::read_primary().map(move |s| Mesaj::Pano(no, s));
@@ -515,11 +542,37 @@ impl Pencere {
                     self.etkin = (self.etkin as isize + n).rem_euclid(adet) as usize;
                 }
             }
-            Mesaj::Komsu(yon) => {
-                if let Some(s) = self.sekmeler.get_mut(self.etkin).and_then(Sekme::uc_mut)
-                    && let Some(p) = s.paneller.adjacent(s.odak, yon)
-                {
-                    s.odak = p;
+            Mesaj::Kisayol(k) => return self.kisayol(k),
+            Mesaj::Kisayollar(a) => self.kisayollar = a,
+            Mesaj::Ara(s) => {
+                let bulundu = self.terminalde_ara(&s, 0);
+                self.ara = Some((s, bulundu));
+            }
+            Mesaj::AraGit(yon) => {
+                if let Some((s, _)) = self.ara.take() {
+                    let bulundu = self.terminalde_ara(&s, yon);
+                    self.ara = Some((s, bulundu));
+                }
+            }
+            Mesaj::AramaEnter(geri) => {
+                if self.aramada {
+                    return self.isle(Mesaj::AraGit(if geri { -1 } else { 1 }));
+                }
+            }
+            Mesaj::AraKapat => return self.aramayi_kapat(),
+            Mesaj::AramaOdagi(o) => self.aramada = o,
+            Mesaj::KacisAlindi => {
+                if self.aramada {
+                    return self.aramayi_kapat();
+                }
+                return self.isle(Mesaj::Tiklandi);
+            }
+            Mesaj::PanoYaDaGec(no, m) => {
+                if m.as_ref().is_some_and(|s| !s.is_empty()) {
+                    return self.isle(Mesaj::Pano(no, m));
+                }
+                if let Some(a) = self.uclar.get(&no) {
+                    a.uc.tusla(vec![0x16]);
                 }
             }
             Mesaj::Boyutla(o) => {
@@ -565,7 +618,13 @@ impl Pencere {
                 return gorev;
             }
             Mesaj::Degisiklikler(ac) => {
-                self.degisiklikler = ac.unwrap_or(!self.degisiklikler || !self.kenarlar);
+                // Kısayol açıkken basılınca paneli kapatır; alttaki simgeler görünümü seçer.
+                if ac.is_none() && self.degisiklikler && self.sol_var() {
+                    self.kenarlar = false;
+                    self.kaynak.dosya_farkini_kapat();
+                    return self.sohbetten_cik();
+                }
+                self.degisiklikler = ac.unwrap_or(true);
                 if self.degisiklikler {
                     self.kenarlar = true;
                     return self.kaynagi_yokla();
@@ -576,6 +635,9 @@ impl Pencere {
             Mesaj::CommitOdagi(o) => self.mesajda = o,
             // Terminal odaktayken Esc'i terminal alır; buraya yalnızca o boştayken gelir.
             Mesaj::Kacis => {
+                if std::mem::take(&mut self.kisayollar) {
+                    return Task::none();
+                }
                 if self.menu.take().is_none() {
                     let kok = self.grafik_kok().map(Path::to_owned);
                     self.kaynak.bir_geri(kok.as_deref());
@@ -596,7 +658,6 @@ impl Pencere {
             Mesaj::Punto(fark) => {
                 self.punto = fark.map_or(PUNTO, |f| (self.punto + f).clamp(7.0, 32.0));
             }
-            Mesaj::Kenarlar => self.kenarlar = !self.kenarlar,
             Mesaj::Giris(s) => self.giris = s,
             Mesaj::Gonder => {
                 let metin = std::mem::take(&mut self.giris).trim().to_owned();
@@ -612,14 +673,10 @@ impl Pencere {
                 return Task::batch([
                     operation::is_focused(SOHBET).map(Mesaj::SohbetOdagi),
                     operation::is_focused(kaynak::MESAJ).map(Mesaj::CommitOdagi),
+                    operation::is_focused(ARA).map(Mesaj::AramaOdagi),
                 ]);
             }
             Mesaj::SohbetOdagi(o) => self.sohbette = o,
-            Mesaj::SohbeteGec => {
-                self.sohbette = true;
-                self.kenarlar = true;
-                return operation::focus(SOHBET);
-            }
             Mesaj::AsamaDegistir => self.asama = self.asama.sonraki(),
             Mesaj::Yokla => {
                 self.uyari.take_if(|(_, _, t)| t.elapsed() > Duration::from_secs(6));
@@ -645,9 +702,103 @@ impl Pencere {
         Task::none()
     }
 
+    /// Klavye terminalde: önünde ya da yanında yazılan başka bir şey yok.
+    fn uc_odakli(&self) -> bool {
+        self.odak_no().is_some()
+            && !(self.sohbette || self.mesajda || self.aramada || self.kisayollar)
+            && self.menu.is_none()
+            && !self.kaynak.ekran_acik()
+    }
+
+    fn terminalde_ara(&self, metin: &str, yon: i8) -> bool {
+        let uc = self.odak_no().and_then(|n| self.uclar.get(&n));
+        uc.is_some_and(|a| a.uc.ara(metin, yon))
+    }
+
+    fn aramayi_kapat(&mut self) -> Task<Mesaj> {
+        self.ara = None;
+        if let Some(a) = self.odak_no().and_then(|n| self.uclar.get(&n)) {
+            a.uc.secimi_birak();
+        }
+        self.sohbetten_cik()
+    }
+
+    fn kisayol(&mut self, k: Kisayol) -> Task<Mesaj> {
+        use pane_grid::{Axis, Direction};
+        if k.terminalin() && self.uc_odakli() {
+            return Task::none();
+        }
+        match k {
+            Kisayol::Yeni => return self.isle(Mesaj::Yeni),
+            Kisayol::Kapat => return self.isle(Mesaj::KapatOdak),
+            Kisayol::SekmeKay(n) => return self.isle(Mesaj::SekmeKay(n)),
+            Kisayol::Sekme(i) if i < self.sekmeler.len() => return self.isle(Mesaj::SekmeSec(i)),
+            Kisayol::Sekme(_) => {}
+            Kisayol::YanaBol => return self.isle(Mesaj::Bol(Axis::Vertical)),
+            Kisayol::AltaBol => return self.isle(Mesaj::Bol(Axis::Horizontal)),
+            Kisayol::Bolme(n) => {
+                if let Some(s) = self.sekmeler.get_mut(self.etkin).and_then(Sekme::uc_mut) {
+                    let mut v = Vec::new();
+                    sirala(s.paneller.layout(), &mut v);
+                    let i = v.iter().position(|p| *p == s.odak).unwrap_or(0) as isize;
+                    s.odak = v[(i + n).rem_euclid(v.len() as isize) as usize];
+                }
+            }
+            Kisayol::Komsu(yon) => {
+                let yon = match yon {
+                    Yon::Sol => Direction::Left,
+                    Yon::Sag => Direction::Right,
+                    Yon::Yukari => Direction::Up,
+                    Yon::Asagi => Direction::Down,
+                };
+                if let Some(s) = self.sekmeler.get_mut(self.etkin).and_then(Sekme::uc_mut)
+                    && let Some(p) = s.paneller.adjacent(s.odak, yon)
+                {
+                    s.odak = p;
+                }
+            }
+            Kisayol::Kaynak => return self.isle(Mesaj::Degisiklikler(None)),
+            Kisayol::SolPanel | Kisayol::SolPanelTerminalDisi => {
+                self.kenarlar = !self.kenarlar;
+                if !self.kenarlar && self.mesajda {
+                    return self.sohbetten_cik();
+                }
+            }
+            Kisayol::Arixsa => {
+                if self.sohbette {
+                    self.sag_acik = false;
+                    return self.sohbetten_cik();
+                }
+                let gorev = self.sohbetten_cik();
+                (self.sag_acik, self.sohbette, self.kisayollar) = (true, true, false);
+                return gorev.chain(operation::focus(SOHBET));
+            }
+            Kisayol::Ara if self.grafik_kok().is_some() => {
+                let gorev = self.sohbetten_cik();
+                self.kaynak.ekrani_kapat();
+                return gorev.chain(operation::focus(grafik::ARAMA));
+            }
+            Kisayol::Ara if self.odak_no().is_some() => {
+                self.kaynak.ekrani_kapat();
+                let gorev = self.sohbetten_cik();
+                self.ara.get_or_insert((String::new(), true));
+                self.aramada = true;
+                return gorev.chain(operation::focus(ARA));
+            }
+            Kisayol::Ara => {}
+            Kisayol::Yazi(f) => return self.isle(Mesaj::Punto(f)),
+            Kisayol::Sade => self.sade = !self.sade,
+            Kisayol::Liste => self.kisayollar = !self.kisayollar,
+        }
+        Task::none()
+    }
+
     /// Klavyeyi terminale geri verir.
     fn sohbetten_cik(&mut self) -> Task<Mesaj> {
-        if std::mem::take(&mut self.sohbette) | std::mem::take(&mut self.mesajda) {
+        if std::mem::take(&mut self.sohbette)
+            | std::mem::take(&mut self.mesajda)
+            | std::mem::take(&mut self.aramada)
+        {
             // Var olmayan bir kimliğe odaklanmak, metin kutusunun odağını bırakır.
             return operation::focus("terminal");
         }
@@ -674,11 +825,15 @@ impl Pencere {
             iced::time::every(Duration::from_millis(1000)).map(|_| Mesaj::Yokla),
             event::listen_with(|olay, durum, _| match olay {
                 Event::Keyboard(keyboard::Event::KeyPressed {
-                    key, physical_key, modifiers, ..
+                    key, modified_key, physical_key, modifiers, repeat, ..
                 }) => {
+                    if key == Key::Named(Named::Enter) && modifiers.difference(keyboard::Modifiers::SHIFT).is_empty() {
+                        // Kutunun kendi "onayla" haberi Shift'i söylemiyor.
+                        return Some(Mesaj::AramaEnter(modifiers.shift()));
+                    }
                     if key == Key::Named(Named::Escape) {
                         return Some(match durum {
-                            event::Status::Captured => Mesaj::Tiklandi,
+                            event::Status::Captured => Mesaj::KacisAlindi,
                             event::Status::Ignored => Mesaj::Kacis,
                         });
                     }
@@ -692,7 +847,9 @@ impl Pencere {
                         };
                         return Some(Mesaj::Kaynak(m));
                     }
-                    kisayol(&key, physical_key, modifiers)
+                    kisayol::bul(&key, &modified_key, physical_key, modifiers)
+                        .filter(|k| !repeat || k.yinelenir())
+                        .map(Mesaj::Kisayol)
                 }
                 Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Mesaj::Tiklandi),
                 Event::Window(
@@ -712,7 +869,7 @@ impl Pencere {
 
     /// Pencere daralınca önce sağ, sonra sol panel terminale yer açar.
     fn sag_var(&self) -> bool {
-        self.kenarlar && (self.genislik >= 1000.0 || self.sohbette)
+        self.sag_acik && (self.genislik >= 1000.0 || self.sohbette)
     }
 
     fn sol_var(&self) -> bool {
@@ -766,10 +923,15 @@ impl Pencere {
         if let Some(f) = self.kaynak.ekran(self.orta_en()) {
             govde = govde.push(container(opaque(f.map(Mesaj::Kaynak))).padding(BOSLUK));
         }
+        if let Some((s, bulundu)) = &self.ara {
+            govde = govde.push(arama_kutusu(s, *bulundu));
+        }
         if let Some(m) = &self.menu {
             govde = govde.push(menu_kutusu(m));
         }
-        let orta = column![self.sekme_cubugu(&adlar), govde]
+        let orta = column![]
+            .push((!self.sade).then(|| self.sekme_cubugu(&adlar)))
+            .push(govde)
             .push(self.uyari.as_ref().map(|(m, _, _)| {
                 container(container(text(m).size(13)).padding([9, 16]).width(Fill).style(|_| tema::kutu()))
                     .padding(iced::Padding { top: 4.0, ..iced::Padding::from(BOSLUK) })
@@ -784,15 +946,16 @@ impl Pencere {
             .width(en)
             .padding(iced::Padding { top: BOSLUK, right, bottom: BOSLUK, left })
         };
-        let icerik = column![
-            serit::serit(&self.kullanim, diger_ajan, self.genislik),
-            row![]
+        let icerik = column![]
+            .push((!self.sade).then(|| serit::serit(&self.kullanim, diger_ajan, self.genislik)))
+            .push(row![]
                 .push(self.sol_var().then(|| panel(self.sol(&adlar), SOL_EN, true)))
                 .push(orta)
-                .push(self.sag_var().then(|| panel(self.sag(), SAG_EN, false))),
-            self.alt_cubuk(),
-        ];
-        stack![arkaplan(), icerik].into()
+                .push(self.sag_var().then(|| panel(self.sag(), SAG_EN, false)))
+            )
+            .push((!self.sade).then(|| self.alt_cubuk()))
+            .padding(if self.sade { [BOSLUK + 2.0, 0.0] } else { [0.0, 0.0] });
+        stack![arkaplan(), icerik].push(self.kisayollar.then(kisayol_listesi)).into()
     }
 
     fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
@@ -829,7 +992,7 @@ impl Pencere {
             dugme(
                 Simge::Depo,
                 "Kaynak denetimi",
-                "Ctrl+Shift+G",
+                "Ctrl+G",
                 self.kaynak.degisen(),
                 git,
                 Mesaj::Degisiklikler(Some(true))
@@ -920,9 +1083,10 @@ impl Pencere {
             text(s).size(12).color(tema::SOLUK_ACIK).wrapping(text::Wrapping::None)
         };
         let mut r = row![
-            simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+Shift+T", Mesaj::Yeni),
-            simge_dugmesi(Simge::YanaBol, "Yana böl", "Ctrl+Shift+D", Mesaj::Bol(Axis::Vertical)),
-            simge_dugmesi(Simge::AltaBol, "Alta böl", "Ctrl+Shift+E", Mesaj::Bol(Axis::Horizontal)),
+            simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+T", Mesaj::Yeni),
+            simge_dugmesi(Simge::YanaBol, "Yana böl", "Ctrl+D", Mesaj::Bol(Axis::Vertical)),
+            simge_dugmesi(Simge::AltaBol, "Alta böl", "Ctrl+Shift+D", Mesaj::Bol(Axis::Horizontal)),
+            simge_dugmesi(Simge::Klavye, "Kısayollar", "", Mesaj::Kisayollar(true)),
             space::horizontal(),
         ]
         .spacing(4)
@@ -1054,7 +1218,7 @@ impl Pencere {
                         ))
                 )
                 .max_width((self.orta_en() - SEKME_PAYI).max(0.0)),
-                simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+Shift+T", Mesaj::Yeni),
+                simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+T", Mesaj::Yeni),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -1091,7 +1255,7 @@ impl Pencere {
             let odakli = pane == s.odak;
             let uc: Element<_> = shader(Gorunum {
                 uc: a.uc.clone(),
-                odakli: odakli && !self.sohbette && self.menu.is_none() && !self.mesajda && !self.kaynak.ekran_acik(),
+                odakli: odakli && self.uc_odakli(),
                 punto: self.punto,
             })
             .width(Fill)
@@ -1198,40 +1362,99 @@ pub fn kisalt(s: &str, en_cok: usize) -> String {
     s.chars().take(en_cok - 1).chain(['…']).collect()
 }
 
-fn kisayol(tus: &Key, fiziksel: keyboard::key::Physical, m: keyboard::Modifiers) -> Option<Mesaj> {
-    use pane_grid::{Axis, Direction};
-    if !m.control() {
-        return None;
+/// Bölmeler soldan sağa, yukarıdan aşağıya.
+fn sirala(n: &pane_grid::Node, v: &mut Vec<pane_grid::Pane>) {
+    match n {
+        pane_grid::Node::Split { a, b, .. } => {
+            sirala(a, v);
+            sirala(b, v);
+        }
+        pane_grid::Node::Pane(p) => v.push(*p),
     }
-    if let Key::Named(ad) = tus {
-        return match ad {
-            Named::Tab => Some(Mesaj::SekmeKay(if m.shift() { -1 } else { 1 })),
-            Named::ArrowLeft if m.shift() => Some(Mesaj::Komsu(Direction::Left)),
-            Named::ArrowRight if m.shift() => Some(Mesaj::Komsu(Direction::Right)),
-            Named::ArrowUp if m.shift() => Some(Mesaj::Komsu(Direction::Up)),
-            Named::ArrowDown if m.shift() => Some(Mesaj::Komsu(Direction::Down)),
-            Named::Space if m.shift() => Some(Mesaj::SohbeteGec),
-            _ => None,
-        };
-    }
-    match tus.as_ref() {
-        Key::Character("+" | "=") => return Some(Mesaj::Punto(Some(1.0))),
-        Key::Character("-" | "_") => return Some(Mesaj::Punto(Some(-1.0))),
-        Key::Character("0") => return Some(Mesaj::Punto(None)),
-        _ => {}
-    }
-    if !m.shift() {
-        return None;
-    }
-    match tus.to_latin(fiziksel)?.to_ascii_lowercase() {
-        't' => Some(Mesaj::Yeni),
-        'd' => Some(Mesaj::Bol(Axis::Vertical)),
-        'e' => Some(Mesaj::Bol(Axis::Horizontal)),
-        'b' => Some(Mesaj::Kenarlar),
-        'g' => Some(Mesaj::Degisiklikler(None)),
-        'w' => Some(Mesaj::KapatOdak),
-        _ => None,
-    }
+}
+
+/// Terminalin sağ üstünde durur, yazdıkça arar.
+fn arama_kutusu(aranan: &str, bulundu: bool) -> Element<'_, Mesaj> {
+    let girdi = text_input("Terminalde ara", aranan)
+        .id(ARA)
+        .size(13)
+        .padding([5, 8])
+        .width(200)
+        .on_input(Mesaj::Ara)
+        .style(|_, _| text_input::Style {
+            background: iced::Color::TRANSPARENT.into(),
+            border: Border::default(),
+            icon: tema::SOLUK,
+            placeholder: tema::SOLUK,
+            value: tema::METIN,
+            selection: tema::TEL_PARLAK,
+        });
+    let yok = (!bulundu && !aranan.is_empty())
+        .then(|| text("Bulunamadı").size(12).color(tema::KEHRIBAR).wrapping(text::Wrapping::None));
+    let kutu = container(
+        row![girdi]
+            .push(yok)
+            .push(simge_dugmesi(Simge::Yukari, "Önceki", "Shift+Enter", Mesaj::AraGit(-1)))
+            .push(simge_dugmesi(Simge::Asagi, "Sonraki", "Enter", Mesaj::AraGit(1)))
+            .push(simge_dugmesi(Simge::Kapat, "Kapat", "Esc", Mesaj::AraKapat))
+            .spacing(2)
+            .align_y(Alignment::Center),
+    )
+    .padding([3, 8])
+    .style(|_| tema::kutu().border(border::rounded(tema::HAP).color(tema::TEL_PARLAK).width(1)));
+    container(opaque(kutu)).padding(12).align_right(Fill).into()
+}
+
+/// Bütün kısayollar; dışına tıklayınca ya da Esc ile kapanır.
+fn kisayol_listesi<'a>() -> Element<'a, Mesaj> {
+    let tus = |s: &'static str| {
+        container(text(s).size(11).font(tema::MONO).color(tema::METIN).wrapping(text::Wrapping::None))
+            .padding([2, 7])
+            .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(6).color(tema::TEL).width(1)))
+    };
+    let satir = |(tuslar, ad): &(&'static str, &'static str)| -> Element<'a, Mesaj> {
+        row![text(*ad).size(13).color(tema::SOLUK_ACIK).width(Fill)]
+            .push(row(tuslar.split(' ').map(|t| tus(t).into())).spacing(4))
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
+    };
+    let sutunlar = kisayol::LISTE.iter().map(|bolumler| {
+        column(bolumler.iter().map(|(ad, v)| {
+            column![text(*ad).size(15).font(tema::BASLIK)]
+                .extend(v.iter().map(satir))
+                .spacing(9)
+                .into()
+        }))
+        .spacing(24)
+        .width(Fill)
+        .into()
+    });
+    let baslik = row![
+        text("Kısayollar").size(22).font(tema::BASLIK),
+        space::horizontal(),
+        simge_dugmesi(Simge::Kapat, "Kapat", "Esc", Mesaj::Kisayollar(false)),
+    ]
+    .align_y(Alignment::Center);
+    let kutu = container(
+        column![
+            baslik,
+            scrollable(row(sutunlar).spacing(36).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO }))
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4)
+                ))
+                .style(|_, d| ince_kaydirma(d)),
+        ]
+        .spacing(18),
+    )
+    .padding(24)
+    .max_width(820)
+    .style(|_| tema::kutu().border(border::rounded(tema::KART).color(tema::TEL_PARLAK).width(1)));
+    let perde = container(opaque(kutu))
+        .center(Fill)
+        .padding(20)
+        .style(|_| tema::ZEMIN.scale_alpha(0.7).into());
+    opaque(mouse_area(perde).on_press(Mesaj::Kisayollar(false)))
 }
 
 fn bolum(ad: &str) -> Element<'_, Mesaj> {
@@ -1496,6 +1719,49 @@ mod testler {
     fn ayni_ad_numaralanir() {
         let a = tekil_adlar([(1, "is"), (2, "ev"), (3, "is")].map(|(n, a)| (n, a.into())).into_iter());
         assert_eq!((a[&1].as_str(), a[&2].as_str(), a[&3].as_str()), ("is", "ev", "is 2"));
+    }
+
+    #[test]
+    fn kisayollar_yerini_bulur() {
+        let s = Secenek {
+            komut: Some(vec!["/bin/sleep".into(), "9".into()]),
+            dizin: Some("/".into()),
+            sekme: 2,
+            ..Secenek::default()
+        };
+        let (mut p, _) = Pencere::yeni(s);
+        let bas = |p: &mut Pencere, k| {
+            let _ = p.guncelle(Mesaj::Kisayol(k));
+        };
+        bas(&mut p, Kisayol::Sekme(0));
+        // Olmayan sekme bir şey yapmaz.
+        bas(&mut p, Kisayol::Sekme(7));
+        assert_eq!(p.odak_no(), Some(1));
+        bas(&mut p, Kisayol::YanaBol);
+        bas(&mut p, Kisayol::AltaBol);
+        assert_eq!(p.odak_no(), Some(4));
+        bas(&mut p, Kisayol::Bolme(1));
+        assert_eq!(p.odak_no(), Some(1));
+        bas(&mut p, Kisayol::Bolme(-1));
+        assert_eq!(p.odak_no(), Some(4));
+        // Terminaldeyken Ctrl+B ve Ctrl+K kabuğundur, dışında pencerenin.
+        bas(&mut p, Kisayol::SolPanelTerminalDisi);
+        bas(&mut p, Kisayol::Liste);
+        assert!(p.kenarlar && !p.kisayollar);
+        bas(&mut p, Kisayol::Arixsa);
+        assert!(p.sohbette && !p.uc_odakli());
+        bas(&mut p, Kisayol::SolPanelTerminalDisi);
+        assert!(!p.kenarlar);
+        bas(&mut p, Kisayol::Arixsa);
+        assert!(!p.sag_acik && p.uc_odakli());
+        bas(&mut p, Kisayol::Ara);
+        assert!(p.aramada && !p.uc_odakli());
+        let _ = p.guncelle(Mesaj::KacisAlindi);
+        assert!(p.ara.is_none() && p.uc_odakli());
+        bas(&mut p, Kisayol::Kaynak);
+        assert!(p.degisiklikler && p.kenarlar);
+        bas(&mut p, Kisayol::Kaynak);
+        assert!(!p.kenarlar);
     }
 
     #[test]

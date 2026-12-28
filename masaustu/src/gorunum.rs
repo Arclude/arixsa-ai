@@ -14,7 +14,7 @@ use iced::widget::shader;
 use iced::{Event, Point, Rectangle, window};
 
 use crate::izgara::{Izgara, Kare, PAY, olcek};
-use crate::tuslar;
+use crate::{kisayol, tuslar};
 use crate::uc::{Boyut, Uc, UcNo};
 use crate::yazi::yazi;
 
@@ -25,6 +25,8 @@ pub enum UcMesaj {
     /// Seçim bırakıldı: orta tuşla yapıştırılacak panoya.
     Sec(String),
     Yapistir(UcNo),
+    /// Panoda yazı yoksa (resim olabilir) tuş programa gider.
+    YapistirYaDaGec(UcNo),
     YapistirSecim(UcNo),
 }
 
@@ -82,6 +84,25 @@ impl Gorunum {
             return None;
         };
         let _ = durum;
+        if let Some(k) = kisayol::bul(key, modified_key, *physical_key, *m)
+            && !k.terminalin()
+        {
+            return None;
+        }
+        if *m == Modifiers::CTRL {
+            match key.to_latin(*physical_key).map(|c| c.to_ascii_lowercase()) {
+                // Seçim yoksa Ctrl+C her zamanki gibi programı durdurur.
+                Some('c') if let Some(s) = self.uc.secili() => {
+                    self.uc.secimi_birak();
+                    return Some(shader::Action::publish(UcMesaj::Kopyala(s)).and_capture());
+                }
+                Some('v') => {
+                    let m = UcMesaj::YapistirYaDaGec(self.uc.no);
+                    return Some(shader::Action::publish(m).and_capture());
+                }
+                _ => {}
+            }
+        }
         if m.control() && m.shift() {
             return match key.to_latin(*physical_key).map(|c| c.to_ascii_lowercase()) {
                 Some('c') => {
@@ -91,15 +112,8 @@ impl Gorunum {
                 Some('v') => {
                     Some(shader::Action::publish(UcMesaj::Yapistir(self.uc.no)).and_capture())
                 }
-                _ => None, // pencere kısayolları
+                _ => None,
             };
-        }
-        // Ctrl+Tab ve yazı boyutu da pencerenin.
-        if m.control()
-            && (matches!(key, Key::Named(keyboard::key::Named::Tab))
-                || matches!(key.as_ref(), Key::Character("+" | "-" | "=" | "0")))
-        {
-            return None;
         }
         if m.shift()
             && let Key::Named(ad) = key

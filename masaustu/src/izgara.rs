@@ -74,6 +74,7 @@ impl Kare {
     /// Terminalin o anki görüntüsünü kopyalar; kilit yalnızca bu sırada tutulur.
     pub fn al(uc: &Uc, odakli: bool) -> Kare {
         let t = uc.term.lock();
+        let bulgu = uc.bulgu.load(Ordering::Acquire);
         let icerik = t.renderable_content();
         let kayma = icerik.display_offset as i32;
         let (renkler, secim) = (icerik.colors, icerik.selection);
@@ -102,7 +103,11 @@ impl Kare {
                 std::mem::swap(&mut on, &mut arka);
             }
             if secili(&secim, &h.point) {
-                arka = tema::UC_SECIM;
+                if bulgu {
+                    (on, arka) = (tema::UC_ZEMIN, tema::UC_BULGU);
+                } else {
+                    arka = tema::UC_SECIM;
+                }
             }
             if h.point == imlec_yeri && let Some(s) = sekil {
                 imlec = Some((sutun, satir, genis, s));

@@ -32,6 +32,7 @@ pub enum Simge {
     Kopya,
     Baglanti,
     Dosya,
+    Klavye,
     /// Onay kutusu: boş, yarım (`false`) ya da dolu (`true`).
     Kutu(Option<bool>),
 }
@@ -125,6 +126,7 @@ impl Simge {
             Simge::Kopya => "Copy01",
             Simge::Baglanti => "LinkSquare02",
             Simge::Dosya => "File02",
+            Simge::Klavye => "Keyboard",
             _ => return None,
         })
     }
@@ -227,6 +229,6 @@ mod testler {
     fn dosya_turleri() {
         assert_eq!(["Main.RS", "x.tar.gz", "Cargo.toml", "yok.zzz", "adsiz"].map(dosya_turu), ["rust", "zip", "cargo", "file", "file"]);
         assert!(ADLAR.values().all(|t| DOSYA.contains_key(t)));
-        assert_eq!(ARAYUZ.len(), 14);
+        assert_eq!(ARAYUZ.len(), 15);
     }
 }
