@@ -54,6 +54,9 @@ Konusucu = Callable[[str], Awaitable[None]]
 # Sektör hedefi 600-900ms; 1500 şu an için gerçekçi ara hedef.
 _BUTCE_MS = 1500.0
 
+# Bu kadar sessizlikte önden çözümleme başlar (3 çerçeve).
+_ON_COZUM_MS = 240
+
 
 async def _once_biten(coro: Awaitable[Any], kesildi: asyncio.Event) -> Any | None:
     """`coro`yu çalıştır; `kesildi` önce olursa iptal edip `None` dön.
@@ -457,7 +460,8 @@ class Jarvis:
         return self._dinleme_acik and time.monotonic() < self._devam_bitis
 
     async def _ses_dongusu(self) -> int:
-        wake = WakeWordDetector(self._cfg.wake)
+        # ~0,9 sn sürüyor; ayrı iş parçacığında, yoksa pencere açılışta donuyor.
+        wake = await asyncio.to_thread(WakeWordDetector, self._cfg.wake)
         endpointer = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
         # Devam penceresinde konuşma başlangıcını yakalayan ayrı dedektör;
         # turun kendi endpointer'ıyla durumu karışmasın.
@@ -524,20 +528,29 @@ class Jarvis:
         return 0
 
     async def _arka_plan_isitma(self) -> None:
-        """Yönlendirici, STT ve TTS modellerini ilk komut gelmeden hazırla."""
-        try:
+        """Yönlendirici, STT ve TTS modellerini ilk komut gelmeden hazırla.
+
+        Üçü aynı anda: birbirini beklemeleri için sebep yok. Biri başarısız
+        olursa diğerleri sürer.
+        """
+        async def yonlendirici() -> None:
             if self._router is not None:
                 with stage("router-ısıtma"):
                     await self._router.isin()
+
+        async def stt() -> None:
             # Yerel whisper ilk kullanımda indirilip yükleniyor; ısıtılmazsa
             # bu süre ilk komutun üstüne biniyor.
             with stage("stt-ısıtma"):
                 await asyncio.to_thread(stt_hazirla, self._cfg)
-            await self._tts_onbellegi_isit()
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 — ısıtma başarısızlığı JARVIS'i durdurmamalı
-            log.exception("Arka plan ısıtma başarısız (ARIXSA yine de çalışır)")
+
+        sonuclar = await asyncio.gather(
+            yonlendirici(), stt(), self._tts_onbellegi_isit(), return_exceptions=True
+        )
+        for sonuc in sonuclar:
+            if isinstance(sonuc, Exception):
+                log.error("Arka plan ısıtma başarısız (ARIXSA yine de çalışır)",
+                          exc_info=sonuc)
 
     async def _tts_onbellegi_isit(self) -> None:
         """Hızlı yolun sık cevaplarını önceden seslendirip diske yaz.
@@ -592,6 +605,8 @@ class Jarvis:
             self._arka_plan_baslat(
                 beep(self._cfg.audio.sample_rate, self._cfg.audio.output_device)
             )
+        if self._brain is not None:
+            self._arka_plan_baslat(self._brain.onden_baglan())
         zamanlayici.mark("uyandı")
 
         # --- Dinle + eşzamanlı yazıya dök ------------------------------
@@ -753,6 +768,13 @@ class Jarvis:
                     # bittiği an o kadar geride.
                     konusma_sonu = time.perf_counter() - self._cfg.vad.silence_ms / 1000
                     break
+                # Sessizlik eşiği dolana kadar boş bekleme: çözümlemeye şimdiden
+                # başla, kullanıcı konuşmayı sürdürürse sonucu at (K-039).
+                if endpointer.sessizlik_ms == 0:
+                    dg.on_cozumu_birak()
+                elif (endpointer.konusma_algilandi
+                      and endpointer.sessizlik_ms >= _ON_COZUM_MS):
+                    dg.on_cozumle()
 
             if not endpointer.konusma_algilandi:
                 return "", None

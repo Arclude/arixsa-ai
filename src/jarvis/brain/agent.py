@@ -94,6 +94,9 @@ class Brain:
     async def aclose(self) -> None:
         await self._client.close()
 
+    async def onden_baglan(self) -> None:
+        """OpenAI uyumlu beyinle aynı arayüz; SDK bağlantıyı kendi yönetiyor."""
+
     def gecmisi_temizle(self) -> None:
         self._gecmis.clear()
         log.info("Sohbet geçmişi temizlendi")

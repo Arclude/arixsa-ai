@@ -44,6 +44,9 @@ _AZAMI_MESAJ = 24
 # ARASINDA geçen süreye bakıyor, uzun cevabı kesmiyor; takılan isteği kesiyor.
 # Canlı testte 30 saniyelik bir tur görüldü (sağlayıcı yavaşlaması).
 _ZAMAN_ASIMI = httpx.Timeout(20.0, connect=5.0)
+# httpx boştaki bağlantıyı varsayılan 5 sn'de kapatıyor; komutlar arası süre
+# hep daha uzun olduğundan her tur TLS'i baştan kuruyordu (K-039).
+_BAGLANTI = httpx.Limits(keepalive_expiry=120.0)
 
 # Sağlayıcıların JSON Schema'da tolere etmediği, model için de gereksiz alanlar.
 _ATILACAK_SEMA_ANAHTARLARI = frozenset({"title", "default", "additionalProperties", "$schema"})
@@ -111,6 +114,7 @@ class OpenAIUyumluBrain:
             base_url=cfg.brain.base_url,
             headers=basliklar,
             timeout=_ZAMAN_ASIMI,
+            limits=_BAGLANTI,
         )
         log.info(
             "OpenAI uyumlu beyin: %s @ %s (%d araç)",
@@ -137,6 +141,17 @@ class OpenAIUyumluBrain:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def onden_baglan(self) -> None:
+        """Kullanıcı konuşurken bağlantıyı hazırlar.
+
+        Kök adrese HEAD modeli çağırmaz, kota harcamaz; dönen durum kodu
+        önemsiz. Hata yutulur: asıl istek kendi hatasını zaten bildirir.
+        """
+        try:
+            await self._client.head("/")
+        except httpx.HTTPError as exc:
+            log.debug("Önden bağlanılamadı: %s", exc)
 
     def gecmisi_temizle(self) -> None:
         self._gecmis.clear()

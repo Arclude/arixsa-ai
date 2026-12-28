@@ -250,6 +250,71 @@ def test_negatif_sure_reddedilir():
         SttCfg(yerel_bosalt_s=-1)
 
 
+def _kaydeden(monkeypatch) -> list[int]:
+    """Çözülen her sesin örnek sayısını kaydeder (kartı dürten ses hariç)."""
+    boylar: list[int] = []
+
+    def transcribe(self, dalga, **kw):
+        if kw.get("max_new_tokens") != 1:
+            boylar.append(len(dalga))
+        return [SahteSegment(f"{len(dalga)}")], None
+
+    monkeypatch.setattr(SahteWhisper, "transcribe", transcribe)
+    return boylar
+
+
+@pytest.mark.asyncio
+async def test_onden_cozumleme_kullanilir(kart, monkeypatch):
+    """Duraksamada başlayan çözümleme bitişte yeniden yapılmaz."""
+    boylar = _kaydeden(monkeypatch)
+    async with YerelStream(_kart_cfg(30), AudioCfg()) as s:
+        await s.send(np.zeros(1000, dtype=np.int16))
+        s.on_cozumle()
+        s.on_cozumle()                                  # her çerçevede çağrılıyor
+        await s.send(np.zeros(500, dtype=np.int16))     # sessizliğin devamı
+        assert await s.finish() == "1000"
+    assert boylar == [1000]
+
+
+@pytest.mark.asyncio
+async def test_konusma_surerse_onden_cozum_atilir(kart, monkeypatch):
+    """Cümle ortasındaki duraksama komutu yarıda kesmemeli."""
+    boylar = _kaydeden(monkeypatch)
+    async with YerelStream(_kart_cfg(30), AudioCfg()) as s:
+        await s.send(np.zeros(1000, dtype=np.int16))
+        s.on_cozumle()
+        s.on_cozumu_birak()
+        await s.send(np.zeros(500, dtype=np.int16))
+        assert await s.finish() == "1500"
+    # Bırakılan iş sırası gelmeden geçersizleşti: kart boşuna çalışmadı
+    assert boylar == [1500]
+
+
+@pytest.mark.asyncio
+async def test_onden_cozum_patlarsa_bastan_denenir(kart, monkeypatch):
+    asil = YerelStream._cozumle
+
+    def bozuk(self, dalga, no=None):
+        if no is not None:
+            raise RuntimeError("geçici")
+        return asil(self, dalga, no)
+
+    monkeypatch.setattr(YerelStream, "_cozumle", bozuk)
+    async with YerelStream(_kart_cfg(30), AudioCfg()) as s:
+        await s.send(np.zeros(1000, dtype=np.int16))
+        s.on_cozumle()
+        assert await s.finish() == "large-v3-turbo"
+
+
+@pytest.mark.asyncio
+async def test_cpuda_onden_cozulmez(sahte_model):
+    """CPU'da boşa giden çözümleme asıl çözümlemeyi saniyelerce geciktirir."""
+    async with _akis() as s:
+        await s.send(np.zeros(1000, dtype=np.int16))
+        s.on_cozumle()
+        assert s._on is None
+
+
 @pytest.mark.asyncio
 async def test_kart_doluyken_cpuya_duser_sonra_karta_doner(kart, monkeypatch, caplog):
     """Oyun kartı doldurduysa komut kaybolmamalı; düşüş de sessiz olmamalı."""

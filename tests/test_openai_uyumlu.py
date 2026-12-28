@@ -332,3 +332,21 @@ def test_base_url_zorunlu():
     cfg.brain = BrainCfg(provider="openai", base_url="")
     with pytest.raises(ValueError, match="base_url"):
         OpenAIUyumluBrain(cfg, [])
+
+
+@pytest.mark.asyncio
+async def test_onden_baglanma_modeli_cagirmaz_ve_hatayi_yutar() -> None:
+    """Kök adrese HEAD: kota harcamamalı, ağ yokken turu düşürmemeli (K-039)."""
+    istekler: list[tuple[str, str]] = []
+
+    def cevapla(istek: httpx.Request) -> httpx.Response:
+        istekler.append((istek.method, istek.url.path))
+        raise httpx.ConnectError("ağ yok")
+
+    beyin = object.__new__(OpenAIUyumluBrain)
+    beyin._client = httpx.AsyncClient(
+        base_url="https://ornek.test/v1", transport=httpx.MockTransport(cevapla)
+    )
+    await beyin.onden_baglan()
+    await beyin.aclose()
+    assert istekler == [("HEAD", "/v1/")]

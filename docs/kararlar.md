@@ -994,3 +994,34 @@ akışta durur. Renk, hız ve enerji hedefe gerçek süreye bağlı yumuşatmayl
 
 **Ölçüm** (500×640, ekransız çizim): kare 6,9 ms → 3,7 ms. Kazanç kare hızına
 harcandı: beklerken 15 → 25, etkinken 30 → 40 fps.
+
+## K-039 — Hız: dil değil, beklenen süreler
+
+**Soru:** Arixsa yavaş; Rust'a geçmek çözer mi? **Hayır.** Aynı küre C++'ta yalnızca
+~1,6 kat hızlı çizildi. Sustuktan sonraki bekleme sessizlik payı, uykudaki ekran
+kartı ve internetten geliyordu; Whisper, Piper ve onnxruntime zaten C++. Rust'ın
+kendisi ölçülmedi.
+
+**Kararlar:**
+- **Önden çözümleme:** 240 ms sessizlikte yazıya dökme başlar, konuşma sürerse atılır.
+  Konuşma sonu eşiği (500 ms) değişmedi. Yalnızca kartta; CPU'da boşa giden iş
+  asıl çözümlemeyi saniyelerce geciktirir.
+- **Kartı dürtme:** boş kalan kart saat hızını düşürüyor, ilk çözümleme 585 ms
+  sürüyordu (sıcakken 267). Uyandırmada tek jetonluk boş çözümleme yapılır.
+- **Bağlantı:** httpx boştaki bağlantıyı 5 sn'de kapatıyordu, artık 120 sn. Tur
+  başında köke HEAD atılır; modeli çağırmaz. Kazanç ~70 ms.
+- **Ad ayıklama:** "Arixsa, müziği durdur" hızlı yola girer; yalnızca ad
+  söylenirse "Efendim?" denir. Sadece günlükte görülen yazımlar eşlenir.
+- **Küre ekran kartında** (`CekirdekGL`); OpenGL 3.3 yoksa uyarıyla QPainter.
+- **Açılış:** uyandırma modeli ayrı iş parçacığında, ısıtmalar aynı anda.
+
+**Ölçüm** (kayıtlı yapay ses, gerçek zamanlı akış, her tur öncesi 5,5 sn boş):
+
+| | önce | sonra |
+|---|---|---|
+| susunca → metin, kısa komut | 1006-1253 ms | 500-526 ms |
+| susunca → metin, duraksamalı uzun | 909 ms | 520 ms |
+| küre, dinlerken (180 Hz ekran) | 40 fps, %26 işlemci | 179 fps, %15 |
+| küre, beklerken | 25 fps, %20 işlemci | 62 fps, %9 |
+
+**Kalan en büyük kalem** dil modeli (0,75-2,2 sn); ona dokunulmadı.

@@ -143,6 +143,12 @@ class DeepgramStream:
         except websockets.ConnectionClosed:
             log.warning("Deepgram bağlantısı ses gönderilirken kapandı")
 
+    def on_cozumle(self) -> None:
+        """Yalnızca yerel STT'de anlamlı: Deepgram zaten akarken çözüyor."""
+
+    def on_cozumu_birak(self) -> None:
+        """Bkz. `on_cozumle`."""
+
     async def finish(self) -> str:
         """Akışı kapat, kalan transkripti bekle ve tam metni dön."""
         if self._ws is None:

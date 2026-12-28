@@ -27,7 +27,7 @@ from ..config import Config
 from ..olaylar import Asama, Cevap, Kaynak
 from ..tools.registry import KAYIT
 from . import tema
-from .cekirdek import Cekirdek
+from .cekirdek import cekirdek_olustur
 from .parcalar import (
     AsamaGrafigi,
     IzGrafigi,
@@ -154,7 +154,7 @@ class KonusmaSayfasi(QWidget):
         d.setContentsMargins(0, 0, 0, 8)
         d.setSpacing(6)
 
-        self.cekirdek = Cekirdek()
+        self.cekirdek = cekirdek_olustur()
         d.addWidget(self.cekirdek, 1)
 
         self.ipucu = QLabel()

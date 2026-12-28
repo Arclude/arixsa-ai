@@ -16,6 +16,7 @@ cevapların seslendirilmesi ikinci kullanımdan itibaren ücretsizdir.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,24 @@ from ..tools.registry import KAYIT
 from .intents import Eslesme, NiyetEslestirici, negatif_ifadeleri_yukle, niyetleri_yukle
 
 log = logging.getLogger("jarvis.brain.router")
+
+# Preroll yüzünden uyandırma sözü komuta karışıyor: "Arixsa, müziği durdur".
+# Yalnızca günlükte GÖRÜLEN yazımlar; serbest benzerlik gerçek bir sözcüğü
+# yutabilir. "Ericksan" gerçek bir ad olabildiği için "hey" ister. Kesme işareti
+# gelirse ad cümlenin öğesidir ("Arixsa'yı anlat") ve dokunulmaz.
+_CAGRI = re.compile(
+    r"^(?:(?:(?:hey|hei)[\s,]+)?(?:arixsa|arixa)|(?:hey|hei)[\s,]+ericksan)"
+    r"(?![\w'’])[\s,.!?…]*",
+    re.IGNORECASE,
+)
+
+
+def cagriyi_ayikla(metin: str) -> str:
+    """Baştaki "Hey Arixsa" çağrılarını atar; geriye komut kalır (boş olabilir)."""
+    metin = metin.strip()
+    while m := _CAGRI.match(metin):
+        metin = metin[m.end():]
+    return metin
 
 
 @dataclass(frozen=True)
@@ -100,7 +119,16 @@ class Router:
             self._sayac["claude"] += 1
             return Yonlendirme(hizli_yol=False)
 
-        eslesme = self._eslestirici.esle(metin)
+        komut = cagriyi_ayikla(metin)
+        if not komut and metin.strip():
+            # Yalnızca adı söylendi: modele sormaya gerek yok, devam penceresi
+            # zaten komutu bekleyecek.
+            self._sayac["hızlı"] += 1
+            return Yonlendirme(hizli_yol=True, cevap="Efendim?", niyet="çağrı",
+                               skor=1.0, yontem="ad")
+
+        # Model metnin tamamını görür; ayıklama yalnızca hızlı yol için.
+        eslesme = self._eslestirici.esle(komut)
         if eslesme is None:
             self._sayac["claude"] += 1
             log.info("Hızlı yol eşleşmedi → Claude: %r", metin)

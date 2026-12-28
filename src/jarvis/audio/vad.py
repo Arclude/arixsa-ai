@@ -163,6 +163,11 @@ class SpeechEndpointer:
         return self._ardisik_konusma >= ardisik_esik
 
     @property
+    def sessizlik_ms(self) -> int:
+        """Son konuşmadan bu yana geçen süre; konuşma sürerken 0."""
+        return self._sessizlik_ms
+
+    @property
     def konusma_suresi_ms(self) -> int:
         return self._konusma_ms
 

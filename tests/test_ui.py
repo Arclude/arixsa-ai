@@ -394,3 +394,32 @@ def test_sistem_sayfasi_calisan_modeli_gosterir(qt_app):
     metin = "\n".join(e.text() for e in sayfa.findChildren(QLabel))
     assert cfg.stt.yerel_model in metin and cfg.tts.piper_voice in metin
     assert cfg.stt.model not in metin and cfg.tts.model not in metin
+
+
+# --------------------------------------------------------------------------- #
+# Küre: ekran kartı yoksa yedek (K-039)
+# --------------------------------------------------------------------------- #
+
+def test_opengl_yoksa_uyarip_yedege_duser(pencere, caplog) -> None:
+    from jarvis.ui.cekirdek import Cekirdek, cekirdek_olustur
+
+    kure = cekirdek_olustur()     # offscreen platformda OpenGL yok
+    assert isinstance(kure, Cekirdek)
+    assert "OpenGL" in caplog.text
+
+
+def test_iki_cizici_ayni_davranisi_paylasir(pencere) -> None:
+    from jarvis.ui.cekirdek import Cekirdek, CekirdekGL, _Davranis
+
+    for ad in ("asama_ayarla", "seviye_ayarla", "_ilerlet", "hideEvent"):
+        assert getattr(Cekirdek, ad) is getattr(CekirdekGL, ad) is getattr(_Davranis, ad)
+
+
+def test_gizliyken_kure_durur(pencere) -> None:
+    from jarvis.ui.cekirdek import Cekirdek
+
+    kure = Cekirdek()
+    kure.show()
+    assert kure._zamanlayici.isActive()  # noqa: SLF001
+    kure.hide()
+    assert not kure._zamanlayici.isActive()  # noqa: SLF001

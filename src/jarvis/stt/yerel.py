@@ -48,6 +48,7 @@ log = logging.getLogger("jarvis.stt")
 _CPU_HESAP = "int8"
 # Kart doluyken tek turluk yedek: turbo CPU'da ~5,6 sn sürüyor, small ~1,5 sn.
 _YEDEK_MODEL = "small"
+_DURTME_SESI = np.random.default_rng(0).normal(0, 0.01, 16000).astype(np.float32)
 
 _cuda_yuklendi: bool | None = None  # None = henüz denenmedi
 
@@ -239,6 +240,20 @@ class YerelModel:
         return True
 
     @classmethod
+    def durt(cls) -> None:
+        """Kartı uykudan kaldırır: birkaç saniye boş kalan kart saat hızını
+        düşürüyor ve ilk çözümleme iki kat sürüyor (585 → 269 ms, K-039)."""
+        with cls.kilit:
+            if not cls._kart_modeli(cls._model) or not cls._model.model.model_is_loaded:
+                return
+            segmentler, _ = cls._model.transcribe(
+                _DURTME_SESI, language="tr", beam_size=1, temperature=0.0,
+                vad_filter=False, max_new_tokens=1,
+            )
+            for _ in segmentler:   # tembel: tüketilmezse hiç çalışmaz
+                pass
+
+    @classmethod
     def uyandir(cls, cfg: SttCfg):
         """Modeli karta geri alır ve boşaltma sayacını baştan kurar."""
         with cls.kilit:
@@ -339,6 +354,10 @@ class YerelStream:
         self._tampon = bytearray()
         self._isitma: asyncio.Task | None = None
         self._kart_dolu = False
+        # Önden çözümleme (K-039). Numara değişince eski iş geçersiz sayılır:
+        # iş parçacığı iptal edilemiyor, ama sırası gelince boşa çalışmaz.
+        self._on: asyncio.Task | None = None
+        self._on_no = 0
 
     async def __aenter__(self) -> YerelStream:
         # Beklenmez: model kullanıcı konuşurken karta geri yüklenir.
@@ -349,10 +368,13 @@ class YerelStream:
     def _isit(self) -> None:
         try:
             self._kart_dolu = not YerelModel.isit(self._cfg)
+            if not self._kart_dolu:
+                YerelModel.durt()
         except Exception:  # noqa: BLE001 — çözümleme yeniden dener, hata orada yükselir
             log.exception("Whisper önden yüklenemedi")
 
     async def __aexit__(self, *_exc) -> None:
+        self.on_cozumu_birak()
         self._tampon.clear()
 
     # ----------------------------------------------------------------- #
@@ -363,11 +385,42 @@ class YerelStream:
     async def send_raw(self, pcm: bytes) -> None:
         self._tampon.extend(pcm)
 
+    def on_cozumle(self) -> None:
+        """Kullanıcı duraksadı: eldeki sesi çözmeye şimdiden başla.
+
+        Konuşma sonu ~560 ms sessizlikle kesinleşiyor; çözümleme bu bekleme
+        içinde biterse kullanıcı onu hiç beklemez. Kullanıcı konuşmayı
+        sürdürürse `on_cozumu_birak()` çağrılır.
+
+        Yalnızca kartta: CPU'da çözümleme saniyeler sürebiliyor ve boşa giden
+        iş asıl çözümlemeyi geciktirir.
+        """
+        if self._on is not None or not self._tampon:
+            return
+        if self._cfg.yerel_cihaz == "cpu" or self._kart_dolu:
+            return
+        self._on = asyncio.create_task(self._onden(bytes(self._tampon), self._on_no))
+
+    def on_cozumu_birak(self) -> None:
+        self._on = None
+        self._on_no += 1
+
+    async def _onden(self, pcm: bytes, no: int) -> str | None:
+        try:
+            return await self._coz(pcm, no)
+        except Exception:  # noqa: BLE001 — finish() baştan dener, hata orada yükselir
+            log.warning("Önden çözümleme başarısız", exc_info=True)
+            return None
+
     async def finish(self) -> str:
         if not self._tampon:
             return ""
+        if self._on is not None and (metin := await self._on) is not None:
+            return self._duzelt(metin)
+        return self._duzelt(await self._coz(bytes(self._tampon)) or "")
 
-        ses = np.frombuffer(bytes(self._tampon), dtype=np.int16)
+    async def _coz(self, pcm: bytes, no: int | None = None) -> str | None:
+        ses = np.frombuffer(pcm, dtype=np.int16)
         # Whisper float32 [-1, 1] bekler.
         dalga = ses.astype(np.float32) / 32768.0
 
@@ -376,12 +429,13 @@ class YerelStream:
 
         # Çözümleme CPU-yoğun ve bloklayıcı: olay döngüsünü kilitlememesi için
         # iş parçacığına al — yoksa çözümleme sürerken GUI ve ses donuyor.
-        metin = await asyncio.to_thread(self._cozumle, dalga)
-        return self._duzelt(metin)
+        return await asyncio.to_thread(self._cozumle, dalga, no)
 
-    def _cozumle(self, dalga: np.ndarray) -> str:
+    def _cozumle(self, dalga: np.ndarray, no: int | None = None) -> str | None:
         # Kilit sonuna kadar tutulur: segmentler tembel üretiliyor.
         with YerelModel.kilit:
+            if no is not None and no != self._on_no:
+                return None   # sıra beklerken kullanıcı konuşmayı sürdürdü
             if not self._kart_dolu:
                 try:
                     metin = self._modelle_cozumle(YerelModel.uyandir(self._cfg), dalga)
