@@ -852,3 +852,145 @@ Ayrıca: barge-in'siz normal bitişte `mic.bosalt()` çağrılıyor — cevap bo
 mikrofon canlı kaldığı için elde JARVIS'in kendi sesinin kalıntısı oluyor ve
 temizlenmezse bir sonraki turun preroll'una sızıyor. Kesilen turda
 temizlenmiyor: kullanıcı cümlesinin başı orada.
+
+## K-031 — Harici araçlar MCP ile, aynı onay kapısından
+
+**Bağlam:** Gmail, Takvim, Obsidian gibi entegrasyonları tek tek yazmak yerine
+hazır MCP sunucularını kullanmak (OpenJarvis karşılaştırmasından çıkan ilk iş).
+
+**Karar:** `src/jarvis/mcp_istemci.py` stdio sunucularını açılışta başlatır ve
+araçlarını `KAYIT`'a `sunucu__arac` adıyla ekler. İki beyin de araçları
+`araclari_al()` ile aldığı için ek kod gerekmedi. Onay kapısı
+`registry._kapiyla_sar()`'a çıkarıldı; yerel ve harici araçlar aynı kapıdan geçer.
+
+**Güvenlik kuralları:**
+* Varsayılan risk ORTA (onaylı). Onaysız çalışacak araçları kullanıcı
+  `dusuk_riskli` listesine yazar. Sunucunun `read_only_hint` beyanına
+  güvenilmez (bir sunucu kendini salt okunur ilan edip yazabilir; testte var).
+  `destructive_hint` ise riski YÜKSEK'e çıkarır: beyan yalnızca yukarı yönde
+  güvenilir.
+* Çıktı `sarmala()` ile güvenilmeyen içerik olarak etiketlenir.
+* Alt süreç JARVIS'in ortamını devralmaz. MCP SDK'sının temel değişkenleri ve
+  `ortam` listesindeki adlar dışında hiçbir şey gitmez (API anahtarlarımız
+  sızmasın; testi var).
+* Harici araçlar hızlı yola girmez (`ornekler` boş).
+
+**Yaşam döngüsü tuzağı:** MCP istemcisi anyio tabanlı. Bağlamlar açıldıkları
+görevde kapanmak zorunda. Bu yüzden sunuculara sırayla bağlanılır ve zaman
+aşımı `asyncio.timeout` ile uygulanır (`wait_for` yeni görev açar). Bağlanamayan
+sunucu açılışı durdurmaz; arayüze BİLGI olayı olarak düşer.
+
+**Kapsam dışı (sonraki adım):** HTTP/OAuth ile bağlanan uzak sunucular.
+
+
+## K-032 — Menü kısayolu projenin .venv'ini kullanır
+
+**Belirti:** Menüden açılan JARVIS her turda "faster-whisper kurulu değil"
+diye düşüyordu. `uv run jarvis --check` ise her şeyi hazır gösteriyordu.
+
+**Kök neden:** `scripts/install.sh` ayrı bir `uv tool` ortamı kuruyordu, yalnızca
+`[gui,router]` eklentileriyle. Yerel STT sonradan varsayılan yapıldığında bu
+ortam güncellenmedi. `uv sync` yalnızca `.venv`'i günceller, yani iki ortam
+sessizce birbirinden koptu. Ön kontrol `.venv`'de çalıştığı için sorunu görmedi.
+
+**Karar:** Varsayılan kurulumda `~/.local/bin/jarvis{,-gui}` doğrudan
+`.venv/bin`'e bağlanır. Tek ortam olduğu için ayrışma imkânsız ve ~1,2 GB'lık
+CUDA paketleri ikinci kez indirilmez. Ayrı ortam yalnızca `--sabit` kipinde
+kurulur; o kipte gerekli eklentiler açıkça verilir.
+
+## K-033 — Model kendi adını prompttan öğrenir
+
+**Belirti:** Gemini ile çalışan JARVIS, sorulunca Claude olduğunu söylüyordu.
+Arayüz de her model cevabını "◆ CLAUDE" diye etiketliyordu.
+
+**Kök neden:** Prompt modelin adını hiç söylemiyordu ama "aramayı Anthropic'in
+sunucusu yapar" cümlesini her sağlayıcıya gönderiyordu. Model boşluğu bu
+ipucuyla doldurdu. Arayüz etiketi ise projenin Claude ile başladığı döneminden
+kalmıştı.
+
+**Karar:** `sistem_promptu(model=...)` kimliği ikiye ayırır: JARVIS'i
+Toygar geliştirdi ("seni kim geliştirdi" → Toygar); model adı yalnızca
+açıkça hangi dil modelinin kullanıldığı sorulursa söylenir. İlk sürüm
+yalnızca model adını veriyordu ve Gemini "seni kim geliştirdi" sorusuna
+"Gemini'yim" diye cevap verdi. Web araması
+paragrafı yalnızca arama varken eklenir. Arayüz genel "MODEL" etiketini
+gösterir, ayrıntıda gerçek model adı yer alır. `Kaynak.CLAUDE` enum adı
+tarihsel olarak kaldı; yeniden adlandırmak testleri ve olayları gereksiz
+yere oynatırdı.
+
+## K-034 — Siyah beyaz arayüz
+
+**Karar:** Arayüzde renk yok; tüm tonlar `ui/tema.py`'de nötr gri (R = G = B),
+`test_palet_siyah_beyaz` bunu denetler. Renk kalkınca bilgi kaybolmasın diye
+aşama parlaklık + hareket + yazıyla, risk `○ ◐ ●` ile, eksik/hazır `○ ●` ile
+gösterilir.
+
+**Yan düzeltme:** Sistem sayfası yerel sağlayıcıda bile bulut modellerini
+(`nova-3`, `eleven_flash_v2_5`) yazıyordu; artık çalışan modeli gösterir.
+
+## K-035 — Asistanın adı Arixsa
+
+**Karar:** Kullanıcının gördüğü ve duyduğu her yerde ad ARIXSA. Python paketi,
+komutlar (`jarvis`, `jarvis-gui`), `~/.config/jarvis` ve veri dizinleri aynı
+kaldı; taşımak anahtarları ve hatırlatıcıları koparırdı, kazancı yok.
+
+**Uyandırma "Hey Jarvis" kaldı:** openWakeWord'ün hazır modeli yalnızca bunu
+tanıyor. "Hey Arixsa" için ayrı bir model eğitmek gerekir. *(K-036 ile değişti.)*
+
+## K-036 — "Hey Arixsa" uyandırma modeli
+
+**Karar:** Uyandırma "Hey Arixsa"; model `src/jarvis/audio/modeller/hey_arixsa.onnx`,
+eşik 0.70. `scripts/uyandirma_egit.py` ile eğitildi: openWakeWord'ün donmuş ses
+gömmesi + üç küçük sınıflandırıcının ortalaması. Geri dönüş: `model = "hey_jarvis"`,
+`threshold = 0.30`.
+
+**Veri:** ~19 bin Piper klibi (25 ses), FLEURS Türkçe konuşma, ACAV100M'den 1 milyon
+pencere ve openWakeWord doğrulama setinin ilk %40'ı.
+
+**Tuzak:** İlk eğitim 256 bin ACAV penceresini ezberledi: eğitimde 0 hata, ayrılmış
+arka planda saatte ~80 yanlış uyanma. Çözüm dört kat veri ve kesintisiz akış oldu.
+
+**Ölçüm** (eğitimde olmayan yapay sesler, akan ses, 0.70): yakalama %98,8; 6,4 saat
+arka planda saatte 0,47, 1,24 saat Türkçe konuşmada 1 yanlış uyanma. Model türü ve
+eşik aynı ölçüm verisine bakılarak seçildi, yani sayılar biraz iyimser. Gerçek
+insan sesiyle ölçüm: `scripts/uyandirma_dene.py`.
+
+**Bedeli:** Kısa "Jarvis" ile uyandırma (K-020) artık yok.
+
+## K-037 — Whisper boştayken ekran kartını bırakır
+
+**Belirti:** Arixsa açık olduğu sürece 6 GB'lık kartın ~2,2 GB'ı doluydu; kimse
+konuşmasa bile oyunlar ve diğer işler etkileniyordu.
+
+**Karar:** Hesap tipi `int8_float16`; `[stt] yerel_bosalt_s` (30 sn) boyunca
+konuşulmazsa model RAM'e alınır. Uyandırma duyulunca, kullanıcı konuşurken geri
+yüklenir. `0` eski davranıştır.
+
+**Ölçüm** (4,1 sn gürültülü yapay ses, tek cümle, beam=5):
+
+| profil | VRAM | çözümleme | hece düşürme |
+|---|---|---|---|
+| turbo/cuda/float16 (eski) | 2212 MB | ~350 ms | yok |
+| **turbo/cuda/int8_float16** | **1220 MB** | **~295 ms** | yok |
+| ↳ RAM'de beklerken | 100 MB | +84 ms geri yükleme | yok |
+| small/cpu/int8 | 0 | ~1500 ms | "söylermesin" |
+| turbo/cpu/int8 | 0 | ~5600 ms | yok |
+
+Kalan 100 MB CUDA bağlamıdır; süreç kapanmadan bırakılamaz. Bedeli boşta
+~1,9 GB RAM.
+
+**Yeni risk:** Bellek artık baştan ayrılmadığı için geri yüklemede kart dolu
+olabilir. O tur uyarı basılıp `small/cpu/int8` ile çözümlenir, sonraki tur kart
+yeniden denenir.
+
+## K-038 — Çekirdek sadeleşti
+
+**Belirti:** Orta sahne karmaşık görünüyordu: altıgen ızgara, derece ölçeği,
+radar, dönen yazı, kesikli halkalar, yörüngeler ve yüzde aynı anda hareket ediyordu.
+
+**Karar:** Yalnızca nokta küresi, onu saran üç dalga eğrisi ve düşünürken beliren
+tek iz kaldı. Aşama adını alttaki durum satırı söyler; cevap metni yalnızca sağdaki
+akışta durur. Renk, hız ve enerji hedefe gerçek süreye bağlı yumuşatmayla yaklaşır.
+
+**Ölçüm** (500×640, ekransız çizim): kare 6,9 ms → 3,7 ms. Kazanç kare hızına
+harcandı: beklerken 15 → 25, etkinken 30 → 40 fps.

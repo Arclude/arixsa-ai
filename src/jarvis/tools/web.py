@@ -134,3 +134,98 @@ async def bilgi_ara(konu: str) -> str:
     if not ozet:
         return f"Vikipedi'de '{konu}' için özet yok."
     return sarmala(f"vikipedi:{konu}", ozet, _AZAMI_KARAKTER)
+
+
+# --------------------------------------------------------------------------- #
+# Genel web araması (Tavily)
+#
+# Gemini'nin Google Araması bu anahtarla kapalı (her modelde 429, bkz. modül
+# başı). Tavily sağlayıcıdan bağımsız: hangi beyin kullanılırsa kullanılsın
+# aynı araç. Anahtar yoksa araç modele HİÇ sunulmaz (beyin_olustur süzer) —
+# prompt da "web araman yok" der. Var olmayan yeteneği anlatmamak (K-029).
+# --------------------------------------------------------------------------- #
+
+_TAVILY_URL = "https://api.tavily.com/search"
+# Arama wttr.in'den yavaş (Tavily ~1-2 sn); 5 sn yetmiyor, 10 sn tavan.
+_ARAMA_ZAMAN_ASIMI = httpx.Timeout(10.0, connect=3.0)
+_SONUC_KARAKTER = 400     # sonuç başına özet (sesli cevap için yeterli)
+_TAVILY_HATALARI = {
+    401: "Tavily API anahtarı geçersiz — secrets.env'deki TAVILY_API_KEY'i kontrol et.",
+    429: "Tavily hız sınırına takıldı, biraz sonra tekrar dene.",
+    432: "Tavily aylık kredisi bitti.",
+    433: "Tavily kullandıkça öde sınırı aşıldı.",
+}
+
+# Testler sahte taşıma koyar; üretimde None = gerçek ağ.
+_tasima: httpx.AsyncBaseTransport | None = None
+
+WEB_ARA = "web_ara"
+
+
+def _alan_adi(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return urlparse(url).netloc.removeprefix("www.")
+
+
+@jarvis_tool(risk=Risk.DUSUK, name=WEB_ARA)
+async def web_ara(sorgu: str, haber: bool = False) -> str:
+    """Web'de güncel bilgi arar: haber, döviz, fiyat, maç sonucu, son gelişmeler.
+
+    Args:
+        sorgu: Arama ifadesi, örneğin "dolar TL kuru bugün".
+        haber: Son bir haftanın haberleri aranıyorsa true.
+    """
+    from ..config import load_config
+
+    cfg = load_config()
+    anahtar = cfg.secrets.tavily_api_key
+    if not anahtar:
+        return "Web araması kapalı: TAVILY_API_KEY tanımlı değil."
+    sorgu = sorgu.strip()[:300]
+    if not sorgu:
+        return "Ne aramamı istediğini anlayamadım."
+
+    govde: dict = {
+        "query": sorgu,
+        "search_depth": cfg.web.tavily_derinlik,
+        "max_results": cfg.web.tavily_azami_sonuc,
+        "include_answer": "basic",
+        "topic": "news" if haber else "general",
+    }
+    if haber:
+        govde["time_range"] = "week"
+    elif cfg.web.tavily_ulke:
+        govde["country"] = cfg.web.tavily_ulke   # yalnızca topic=general'de geçerli
+
+    try:
+        async with httpx.AsyncClient(timeout=_ARAMA_ZAMAN_ASIMI, transport=_tasima) as c:
+            cevap = await c.post(
+                _TAVILY_URL, json=govde, headers={"Authorization": f"Bearer {anahtar}"}
+            )
+    except httpx.HTTPError as exc:
+        log.warning("Tavily'ye ulaşılamadı: %s", exc)
+        return "Web aramasına ulaşamadım."
+
+    if cevap.status_code != 200:
+        log.warning("Tavily HTTP %d: %.200s", cevap.status_code, cevap.text)
+        return _TAVILY_HATALARI.get(
+            cevap.status_code, f"Web araması başarısız (HTTP {cevap.status_code})."
+        )
+    try:
+        veri = cevap.json()
+    except ValueError:
+        return "Web araması beklenmedik cevap verdi."
+
+    satirlar: list[str] = []
+    if ozet := (veri.get("answer") or "").strip():
+        satirlar.append(f"Özet: {ozet}")
+    for i, s in enumerate(veri.get("results") or [], 1):
+        icerik = " ".join((s.get("content") or "").split())[:_SONUC_KARAKTER]
+        tarih = f", {s['published_date']}" if s.get("published_date") else ""
+        satirlar.append(
+            f"[{i}] {s.get('title', '').strip()} ({_alan_adi(s.get('url', ''))}{tarih})\n{icerik}"
+        )
+    if not satirlar:
+        return f"'{sorgu}' için sonuç bulamadım."
+    return sarmala(f"web:{sorgu[:60]}", "\n\n".join(satirlar), _AZAMI_KARAKTER * 2)

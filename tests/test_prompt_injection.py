@@ -110,3 +110,16 @@ def test_iki_promptta_da_guvenlik_bolumu_durur() -> None:
 def test_prompt_etiketlerin_seslendirilmesini_yasaklar() -> None:
     """Etiketler cevaba sızınca kullanıcı onları duyuyor."""
     assert "etiketleri ASLA tekrarlama" in SISTEM_PROMPT
+
+
+def test_prompt_gercek_modeli_soyler_ve_baska_saglayiciyi_anmaz() -> None:
+    """Gemini kendini Claude sanıyordu: prompt Anthropic'i anıyor, modeli anmıyordu."""
+    from jarvis.brain.prompts import sistem_promptu
+
+    p = sistem_promptu(arama_var=False, model="gemini-3.5-flash-lite")
+    assert "gemini-3.5-flash-lite" in p
+    assert "Anthropic" not in p and "Claude" not in p
+    # Kimlik: geliştirici Toygar, model yalnızca altyapı
+    assert "Seni Toygar geliştirdi" in p
+    # Arama varken enjeksiyon uyarısı korunuyor
+    assert "arama sonucundaki" in sistem_promptu(arama_var=True)

@@ -37,4 +37,4 @@ def stt_hazirla(cfg: Config) -> None:
         return
     from .yerel import YerelModel
 
-    YerelModel.hazirla(cfg.stt)
+    YerelModel.isit(cfg.stt)

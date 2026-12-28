@@ -1,4 +1,4 @@
-"""Uyandırma kelimesi algılama — openWakeWord `hey_jarvis`.
+"""Uyandırma kelimesi algılama — openWakeWord + kendi `hey_arixsa` modelimiz.
 
 Tamamen yereldir. Mikrofon akışı buraya kadar bilgisayardan çıkmaz; ancak
 tetikleme olduktan sonra ses buluta (Deepgram) gider. Hem gizlilik hem maliyet
@@ -9,12 +9,22 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 
 import numpy as np
 
 from ..config import WakeCfg
 
 log = logging.getLogger("jarvis.audio.wake")
+
+# Kendi eğittiğimiz modeller (scripts/uyandirma_egit.py, K-036).
+MODEL_DIZINI = Path(__file__).parent / "modeller"
+
+
+def model_kaynagi(ad: str) -> str:
+    """Paketle gelen model varsa yolunu, yoksa openWakeWord'ün hazır model adını verir."""
+    yol = MODEL_DIZINI / f"{ad}.onnx"
+    return str(yol) if yol.is_file() else ad
 
 
 class WakeWordDetector:
@@ -25,12 +35,12 @@ class WakeWordDetector:
         from openwakeword.model import Model
         from openwakeword.utils import download_models
 
-        # İlk çalıştırmada modeli indirir; sonrasında no-op.
+        # İlk çalıştırmada (ortak öznitelik modelleri dahil) indirir; sonrasında no-op.
         download_models([cfg.model])
 
         try:
             self._model = Model(
-                wakeword_models=[cfg.model],
+                wakeword_models=[model_kaynagi(cfg.model)],
                 inference_framework=cfg.inference_framework,
             )
         except Exception as exc:

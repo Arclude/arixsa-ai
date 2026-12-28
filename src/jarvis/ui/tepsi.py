@@ -45,7 +45,7 @@ class Tepsi(QSystemTrayIcon):
     def _menu(self, pencere: AnaPencere) -> QMenu:
         m = QMenu()
 
-        goster = QAction("JARVIS'i göster", m)
+        goster = QAction("ARIXSA'yı göster", m)
         goster.triggered.connect(self._pencereyi_getir)
         m.addAction(goster)
 
@@ -87,7 +87,7 @@ class Tepsi(QSystemTrayIcon):
         # Pencere görünürken baloncuk zaten var; masaüstü balonunu yalnızca
         # gizliyken ve gerçekten dikkat isteyen şey için göster.
         if cevap.kaynak is Kaynak.SISTEM and not self._pencere.isVisible():
-            self.showMessage("JARVIS", cevap.metin, self._simgeler[Asama.KONUSUYOR], 8000)
+            self.showMessage("ARIXSA", cevap.metin, self._simgeler[Asama.KONUSUYOR], 8000)
 
     def _ipucunu_guncelle(self) -> None:
-        self.setToolTip(f"JARVIS — {self._asama.etiket}")
+        self.setToolTip(f"ARIXSA — {self._asama.etiket}")

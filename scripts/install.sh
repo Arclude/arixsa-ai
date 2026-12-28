@@ -2,7 +2,7 @@
 # JARVIS'i bilgisayara kurar: ~/.local/bin altına komutlar + uygulama menüsü girdisi.
 # sudo GEREKMEZ — her şey ~/.local altında.
 #
-#   ./scripts/install.sh            kur (düzenlenebilir: depodaki değişiklikler anında geçerli)
+#   ./scripts/install.sh            kur (projenin .venv'i: depodaki değişiklikler anında geçerli)
 #   ./scripts/install.sh --sabit    kur (kopyalayarak: depo taşınsa/silinse de çalışır)
 #   ./scripts/install.sh --kaldir   kaldır
 
@@ -22,8 +22,9 @@ başlık() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 # --------------------------------------------------------------------------- #
 if [[ "${1:-}" == "--kaldir" ]]; then
   başlık "Kaldırılıyor"
-  uv tool uninstall jarvis 2>/dev/null && yeşil "  ✓ komutlar kaldırıldı" \
-    || sarı "  jarvis zaten kurulu değildi"
+  uv tool uninstall jarvis 2>/dev/null || true
+  rm -f "$HOME/.local/bin/jarvis" "$HOME/.local/bin/jarvis-gui"
+  yeşil "  ✓ komutlar kaldırıldı"
   rm -f "$MASAUSTU" "$SIMGE"
   update-desktop-database "$UYGULAMALAR" 2>/dev/null || true
   yeşil "  ✓ menü girdisi ve simge kaldırıldı"
@@ -38,18 +39,36 @@ if ! command -v uv &>/dev/null; then
   exit 1
 fi
 
-DUZENLENEBILIR="--editable"
-KIP="düzenlenebilir — depodaki değişiklikler anında geçerli"
-if [[ "${1:-}" == "--sabit" ]]; then
-  DUZENLENEBILIR=""
-  KIP="sabit — depo taşınsa da çalışır, değişiklik için yeniden kur"
+# Yapılandırmanın kullandığı her eklenti kurulmalı — yoksa JARVIS
+# "faster-whisper kurulu değil" diye her turda düşer (K-032).
+EKLER=(--extra gui --extra router --extra yerel --extra mcp)
+if command -v nvidia-smi >/dev/null 2>&1; then
+  EKLER+=(--extra gpu)   # whisper'ı GPU'da koşturan cuDNN/cuBLAS (~1,2 GB)
 fi
 
 # --------------------------------------------------------------------------- #
-başlık "1/3  Komutlar kuruluyor  ($KIP)"
-
-# shellcheck disable=SC2086
-uv tool install --force $DUZENLENEBILIR "$KOK[gui,router]"
+if [[ "${1:-}" == "--sabit" ]]; then
+  başlık "1/3  Komutlar kuruluyor  (sabit — depo taşınsa da çalışır, değişiklik için yeniden kur)"
+  # Ayrı bir uv tool ortamı: `uv sync` bunu GÜNCELLEMEZ, eklentileri burada ver.
+  EKLER_VIRGUL="$(printf '%s\n' "${EKLER[@]}" | grep -v -- --extra | paste -sd,)"
+  uv tool install --force "$KOK[$EKLER_VIRGUL]"
+else
+  başlık "1/3  Komutlar kuruluyor  (düzenlenebilir — projenin .venv'i kullanılır)"
+  # Varsayılan: menü kısayolu projenin KENDİ .venv'ini kullanır. Eskiden ayrı bir
+  # `uv tool` ortamı kuruluyordu; `uv sync` onu güncellemediği için ikisi
+  # birbirinden kopuyordu ve menüden açılan JARVIS eksik paketle çalışıyordu.
+  uv tool uninstall jarvis >/dev/null 2>&1 || true
+  # DİKKAT: `uv sync --extra X` listede olmayan eklentileri SİLER (README §3).
+  # GPU varsa README'deki gibi hepsini kur; yoksa GPU dışındakileri tek tek ver.
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    (cd "$KOK" && uv sync --all-extras)
+  else
+    (cd "$KOK" && uv sync "${EKLER[@]}" --extra google)
+  fi
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$KOK/.venv/bin/jarvis" "$HOME/.local/bin/jarvis"
+  ln -sf "$KOK/.venv/bin/jarvis-gui" "$HOME/.local/bin/jarvis-gui"
+fi
 
 CALISTIR="$HOME/.local/bin/jarvis-gui"
 if [[ ! -x "$CALISTIR" ]]; then
@@ -76,14 +95,14 @@ cat > "$MASAUSTU" <<UNIT
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=JARVIS
+Name=ARIXSA
 GenericName=Sesli Asistan
 Comment=Türkçe sesli AI masaüstü asistanı
 Exec=$CALISTIR
 Icon=jarvis
 Terminal=false
 Categories=Utility;Accessibility;
-Keywords=sesli;asistan;jarvis;voice;assistant;ses;
+Keywords=sesli;asistan;arixsa;jarvis;voice;assistant;ses;
 StartupNotify=true
 StartupWMClass=jarvis-gui
 Actions=Gizli;
@@ -112,6 +131,6 @@ fi
 
 printf '\n'
 yeşil "Kuruldu."
-printf '  Uygulama menüsünde \033[1mJARVIS\033[0m diye aratabilirsin.\n'
+printf '  Uygulama menüsünde \033[1mARIXSA\033[0m diye aratabilirsin.\n'
 printf '  Terminalden:  \033[1mjarvis-gui\033[0m   ·   \033[1mjarvis --check\033[0m\n'
 printf '  Kaldırmak:    ./scripts/install.sh --kaldir\n'

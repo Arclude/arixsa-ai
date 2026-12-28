@@ -23,7 +23,7 @@ log = logging.getLogger("jarvis.ui")
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="jarvis-gui",
-        description="JARVIS masaüstü arayüzü (pencere + sistem tepsisi)",
+        description="ARIXSA masaüstü arayüzü (pencere + sistem tepsisi)",
     )
     p.add_argument("--gizli", action="store_true",
                    help="pencereyi açmadan tepsiye küçültülmüş başlat")
@@ -72,8 +72,8 @@ def main() -> int:
     app = QApplication(sys.argv)
     # Paketlenmiş IBM Plex — QApplication'dan sonra, pencereden önce.
     tema.fontlari_yukle()
-    app.setApplicationName("JARVIS")
-    app.setApplicationDisplayName("JARVIS")
+    app.setApplicationName("ARIXSA")
+    app.setApplicationDisplayName("ARIXSA")
     app.setDesktopFileName("jarvis")
     app.setWindowIcon(uygulama_simgesi())
     # Pencere kapatılınca uygulama ölmesin — tepside yaşamaya devam eder.
@@ -91,7 +91,7 @@ def main() -> int:
         tepsi = Tepsi(pencere, jarvis, veriyolu)
         tepsi.show()
     else:
-        log.warning("Sistem tepsisi yok — pencere kapanınca JARVIS de kapanır.")
+        log.warning("Sistem tepsisi yok — pencere kapanınca ARIXSA da kapanır.")
         app.setQuitOnLastWindowClosed(True)
 
     if not args.gizli or tepsi is None:

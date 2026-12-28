@@ -1,9 +1,8 @@
 """Sekme sayfaları: KONUŞMA, ARAÇLAR, SİSTEM.
 
-KONUŞMA üç sütun: solda enstrümanlar (çekirdek + ses izi + oturum sayaçları),
-ortada konuşma akışı, sağda son turun ölçümü. Referans düzenin aynısı, ama
-sağdaki panelde gösterilen şey uydurma istatistik değil `TurnTimer`'ın gerçek
-aşama ölçümü.
+KONUŞMA üç sütun: solda saat ve CANLI sistem telemetrisi (işlemci, bellek,
+ekran kartı, ağ — /proc'tan, uydurma değil) ve oturum; ortada sade
+küre ve durum satırı; sağda son turun gerçek ölçümü (`TurnTimer`) ve akış.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPlainTextEdit,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
@@ -32,15 +30,17 @@ from . import tema
 from .cekirdek import Cekirdek
 from .parcalar import (
     AsamaGrafigi,
+    IzGrafigi,
     KonusmaAkisi,
     OlcumKutusu,
     Panel,
-    RiskSayaci,
+    Saat,
     SeviyeIzi,
     kas_etiket,
     kisa_sayi,
     yuzde_metni,
 )
+from .telemetri import Olcum, SistemOkuyucu
 
 
 def _kaydirilabilir(icerik: QWidget) -> QScrollArea:
@@ -56,134 +56,174 @@ def _kaydirilabilir(icerik: QWidget) -> QScrollArea:
 # --------------------------------------------------------------------------- #
 
 class KonusmaSayfasi(QWidget):
+    """Sahnenin ortasında küre; solda ölçüm, sağda konuşma akışı.
+
+    Kürenin altında yalnızca kısa durum satırı var; cevap metni sağdaki
+    akışta durur, burada tekrarlanmaz.
+    """
+
     def __init__(self, cfg: Config) -> None:
         super().__init__()
         self._cfg = cfg
         self._tur = 0
         self._hizli = 0
         self._claude = 0
+        self._asama = Asama.BEKLIYOR
 
         d = QHBoxLayout(self)
-        d.setContentsMargins(14, 12, 14, 12)
-        d.setSpacing(12)
+        d.setContentsMargins(16, 14, 16, 14)
+        d.setSpacing(14)
         d.addWidget(self._sol_ray(), 0)
-        d.addWidget(self._orta(), 1)
+        d.addWidget(self._sahne(), 1)
         d.addWidget(self._sag_ray(), 0)
 
-    # -- sol: enstrümanlar ---------------------------------------------- #
+    # -- sol: zaman ve sistem ----------------------------------------- #
 
     def _sol_ray(self) -> QWidget:
         kap = QWidget()
-        kap.setFixedWidth(236)
+        kap.setFixedWidth(270)
         d = QVBoxLayout(kap)
         d.setContentsMargins(0, 0, 0, 0)
         d.setSpacing(12)
 
-        cekirdek_paneli = Panel("çekirdek", bosluk=6)
-        self.cekirdek = Cekirdek()
-        self.cekirdek.setMinimumHeight(215)
-        cekirdek_paneli.govde.addWidget(self.cekirdek)
-        d.addWidget(cekirdek_paneli)
+        zaman = Panel("yerel saat", bosluk=6)
+        zaman.govde.addWidget(Saat())
+        d.addWidget(zaman)
 
-        ses = Panel("mikrofon", bosluk=8)
-        self.seviye = SeviyeIzi()
-        ses.govde.addWidget(self.seviye)
-        self._ses_notu = QLabel("sessiz")
-        self._ses_notu.setObjectName("telemetri")
-        ses.govde.addWidget(self._ses_notu)
-        d.addWidget(ses)
+        sistem = Panel("sistem", bosluk=8)
+        self.iz_islemci = IzGrafigi("işlemci")
+        self.iz_bellek = IzGrafigi("bellek")
+        self.iz_gpu = IzGrafigi("ekran kartı")
+        self.iz_ag = IzGrafigi("ağ", birim=" KB/s", tavan=None)
+        for iz in (self.iz_islemci, self.iz_bellek, self.iz_gpu, self.iz_ag):
+            sistem.govde.addWidget(iz)
+        self._guc = QLabel("—")
+        self._guc.setObjectName("telemetri")
+        sistem.govde.addWidget(self._guc)
+        d.addWidget(sistem)
 
         oturum = Panel("oturum", bosluk=8)
         izgara = QHBoxLayout()
         izgara.setSpacing(8)
-        self.olcum_tur = OlcumKutusu("TUR", "0")
-        self.olcum_hizli = OlcumKutusu("HIZLI YOL", "—")
+        self.olcum_tur = OlcumKutusu("tur", "0")
+        self.olcum_hizli = OlcumKutusu("hızlı yol", "—")
         izgara.addWidget(self.olcum_tur)
         izgara.addWidget(self.olcum_hizli)
         oturum.govde.addLayout(izgara)
+        self.seviye = SeviyeIzi()
+        oturum.govde.addWidget(self.seviye)
+        self._ses_notu = QLabel("mikrofon sessiz")
+        self._ses_notu.setObjectName("telemetri")
+        oturum.govde.addWidget(self._ses_notu)
         d.addWidget(oturum)
 
-        risk = Panel("araç riski", bosluk=8)
-        dagilim: dict[str, int] = {}
-        for kayit in KAYIT.values():
-            dagilim[kayit.risk.value] = dagilim.get(kayit.risk.value, 0) + 1
-        risk.govde.addWidget(RiskSayaci(dagilim))
-        not_ = QLabel("orta ve yüksek onay ister")
-        not_.setObjectName("telemetri")
-        not_.setWordWrap(True)
-        risk.govde.addWidget(not_)
-        d.addWidget(risk)
-
         d.addStretch(1)
+
+        self._okuyucu = SistemOkuyucu(self)
+        self._okuyucu.yeni_olcum.connect(self._sistem_olcumu)
         return kap
 
-    # -- orta: akış ------------------------------------------------------ #
+    def _sistem_olcumu(self, o: Olcum) -> None:
+        self.iz_islemci.ekle(o.islemci)
+        self.iz_bellek.ekle(
+            o.bellek, ek=f"{o.bellek_gb:.1f} GB" if o.bellek_gb is not None else ""
+        )
+        self.iz_gpu.ekle(
+            o.gpu, ek=f"{o.gpu_sicaklik:.0f}°C" if o.gpu_sicaklik is not None else ""
+        )
+        if o.ag_kbs is not None:
+            metin = f"{o.ag_kbs:.0f} KB/s" if o.ag_kbs < 1024 else f"{o.ag_kbs / 1024:.1f} MB/s"
+            self.iz_ag.ekle(o.ag_kbs, metin)
+        if o.batarya is not None:
+            durum = "şarj oluyor" if o.sarj_oluyor else "pilde"
+            self._guc.setText(f"batarya %{o.batarya:.0f} · {durum}")
 
-    def _orta(self) -> QWidget:
-        kap = Panel(bosluk=0)
-        self.akis = KonusmaAkisi()
-        kap.govde.addWidget(self.akis)
+    def showEvent(self, event) -> None:  # noqa: N802 — Qt imzası
+        self._okuyucu.baslat()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802 — Qt imzası
+        self._okuyucu.durdur()
+        super().hideEvent(event)
+
+    # -- orta: sahne ---------------------------------------------------- #
+
+    def _sahne(self) -> QWidget:
+        kap = QWidget()
+        d = QVBoxLayout(kap)
+        d.setContentsMargins(0, 0, 0, 8)
+        d.setSpacing(6)
+
+        self.cekirdek = Cekirdek()
+        d.addWidget(self.cekirdek, 1)
+
+        self.ipucu = QLabel()
+        self.ipucu.setObjectName("durumSatiri")
+        self.ipucu.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+        d.addWidget(self.ipucu, 0, Qt.AlignmentFlag.AlignHCenter)
+        self._ipucunu_guncelle()
         return kap
 
-    # -- sağ: son tur ---------------------------------------------------- #
+    # -- sağ: son tur + akış ------------------------------------------ #
 
     def _sag_ray(self) -> QWidget:
         kap = QWidget()
-        kap.setFixedWidth(300)
+        kap.setFixedWidth(380)
         d = QVBoxLayout(kap)
         d.setContentsMargins(0, 0, 0, 0)
         d.setSpacing(12)
 
-        panel = Panel(bosluk=10)
+        self._son_tur = Panel("son tur", bosluk=8)
+        ust = QHBoxLayout()
+        self._baslik = QLabel("Henüz tur yok")
+        self._baslik.setObjectName("panelBaslik")
         self._kirinti = QLabel("—")
         self._kirinti.setObjectName("kirintiYolu")
-        panel.govde.addWidget(self._kirinti)
+        ust.addWidget(self._baslik, 1)
+        ust.addWidget(self._kirinti)
+        self._son_tur.govde.addLayout(ust)
 
-        self._baslik = QLabel("Son tur yok")
-        self._baslik.setObjectName("panelBaslik")
-        self._baslik.setWordWrap(True)
-        panel.govde.addWidget(self._baslik)
-
-        ust = QHBoxLayout()
-        ust.setSpacing(8)
-        self.o_sure = OlcumKutusu("SÜRE", "—")
-        self.o_kaynak = OlcumKutusu("KAYNAK", "—", sade=True)
-        ust.addWidget(self.o_sure)
-        ust.addWidget(self.o_kaynak)
-        panel.govde.addLayout(ust)
-
-        alt = QHBoxLayout()
-        alt.setSpacing(8)
-        self.o_niyet = OlcumKutusu("NİYET", "—", sade=True)
-        self.o_skor = OlcumKutusu("SKOR", "—", sade=True)
-        alt.addWidget(self.o_niyet)
-        alt.addWidget(self.o_skor)
-        panel.govde.addLayout(alt)
-        d.addWidget(panel)
-
-        asama_paneli = Panel("aşamalar", bosluk=8)
+        satir = QHBoxLayout()
+        satir.setSpacing(6)
+        self.o_sure = OlcumKutusu("süre", "—")
+        self.o_kaynak = OlcumKutusu("kaynak", "—", sade=True)
+        self.o_skor = OlcumKutusu("skor", "—", sade=True)
+        for kutu in (self.o_sure, self.o_kaynak, self.o_skor):
+            satir.addWidget(kutu)
+        self._son_tur.govde.addLayout(satir)
         self.asama_grafigi = AsamaGrafigi()
-        asama_paneli.govde.addWidget(self.asama_grafigi)
-        d.addWidget(asama_paneli)
+        self._son_tur.govde.addWidget(self.asama_grafigi)
+        d.addWidget(self._son_tur)
 
-        veri_paneli = Panel("veri", bosluk=8)
-        self.veri = QPlainTextEdit()
-        self.veri.setObjectName("veriBlogu")
-        self.veri.setReadOnly(True)
-        self.veri.setMinimumHeight(120)
-        self.veri.setPlainText("—")
-        veri_paneli.govde.addWidget(self.veri)
-        d.addWidget(veri_paneli, 1)
+        akis = Panel("konuşma", bosluk=6)
+        self.akis = KonusmaAkisi()
+        akis.govde.addWidget(self.akis)
+        d.addWidget(akis, 1)
         return kap
+
+    # -- durum satırı ---------------------------------------------------- #
+
+    _IPUCU = {
+        Asama.BEKLIYOR: "“Hey Arixsa” de ya da Ctrl+Boşluk",
+        Asama.DINLIYOR: "Dinliyorum",
+        Asama.DUSUNUYOR: "Düşünüyorum",
+        Asama.KONUSUYOR: "",
+    }
+
+    def _ipucunu_guncelle(self) -> None:
+        self.ipucu.setText(self._IPUCU[self._asama])
 
     # -- olay girişleri --------------------------------------------------- #
 
     def asama_ayarla(self, asama: Asama) -> None:
+        self._asama = asama
         self.cekirdek.asama_ayarla(asama)
         if asama is Asama.DINLIYOR:
-            self._ses_notu.setText("dinleniyor")
+            self._ses_notu.setText("mikrofon dinliyor")
         elif asama is Asama.BEKLIYOR:
-            self._ses_notu.setText("sessiz")
+            self._ses_notu.setText("mikrofon sessiz")
+        self._ipucunu_guncelle()
 
     def seviye_ayarla(self, seviye: float) -> None:
         self.cekirdek.seviye_ayarla(seviye)
@@ -212,10 +252,10 @@ class KonusmaSayfasi(QWidget):
 
         kaynak_adi = {
             Kaynak.HIZLI_YOL: "hızlı yol",
-            Kaynak.CLAUDE: "claude",
+            Kaynak.CLAUDE: "model",
             Kaynak.SISTEM: "sistem",
         }[cevap.kaynak]
-        self._kirinti.setText(f"TUR {self._tur}  ›  {kaynak_adi.upper()}")
+        self._kirinti.setText(f"tur {self._tur}  ›  {kaynak_adi}")
         self._baslik.setText(cevap.niyet or kaynak_adi)
 
         sure = cevap.sure_ms
@@ -223,12 +263,12 @@ class KonusmaSayfasi(QWidget):
             f"{sure:.0f}ms" if sure < 1000 else f"{sure / 1000:.2f}s"
         )
         self.o_kaynak.ayarla(kaynak_adi)
-        self.o_niyet.ayarla(cevap.niyet or "—")
         self.o_skor.ayarla(f"{cevap.skor:.2f}" if cevap.skor else "—")
 
         if cevap.asamalar:
             self.asama_grafigi.ayarla(cevap.asamalar)
 
+        # Ham ayrıntı ayrı bir panel kaplamıyor; panelin üstüne gelince görünür.
         satirlar = [f"kaynak   = {kaynak_adi}"]
         if cevap.niyet:
             satirlar.append(f"niyet    = {cevap.niyet}")
@@ -237,7 +277,7 @@ class KonusmaSayfasi(QWidget):
         if cevap.araclar:
             satirlar.append(f"araçlar  = {', '.join(cevap.araclar)}")
         satirlar.append(f"karakter = {len(cevap.metin)}")
-        self.veri.setPlainText("\n".join(satirlar))
+        self._son_tur.setToolTip("\n".join(satirlar))
 
     def olcum(self, asamalar: list[tuple[str, float]], butce_ms: float) -> None:
         self.asama_grafigi.ayarla(asamalar, butce_ms)
@@ -251,10 +291,10 @@ class KonusmaSayfasi(QWidget):
     def temizle(self) -> None:
         self.akis.temizle()
         self.asama_grafigi.temizle()
-        self.veri.setPlainText("—")
+        self._son_tur.setToolTip("")
         self._kirinti.setText("—")
-        self._baslik.setText("Son tur yok")
-        for kutu in (self.o_sure, self.o_kaynak, self.o_niyet, self.o_skor):
+        self._baslik.setText("Henüz tur yok")
+        for kutu in (self.o_sure, self.o_kaynak, self.o_skor):
             kutu.ayarla("—")
 
 
@@ -303,10 +343,10 @@ class AraclarSayfasi(QWidget):
         )
         for satir, kayit in enumerate(sirali):
             seviye = kayit.risk.value
-            nokta = QTableWidgetItem(f"●  {seviye}")
+            nokta = QTableWidgetItem(f"{tema.RISK_ISARET[seviye]}  {seviye}")
             nokta.setForeground(Qt.GlobalColor.transparent)
             nokta.setData(Qt.ItemDataRole.ForegroundRole, None)
-            nokta.setText(f"●  {seviye}")
+            nokta.setText(f"{tema.RISK_ISARET[seviye]}  {seviye}")
             tablo.setItem(satir, 0, nokta)
             tablo.item(satir, 0).setForeground(
                 _renk_firca(tema.RISK_RENK[seviye])
@@ -343,8 +383,8 @@ def _renk_firca(hex_kod: str):
 class SistemSayfasi(QWidget):
     """Ön uçuş kontrolünün penceredeki karşılığı.
 
-    `jarvis --check` ile aynı bilgi, ama terminale gitmeden. Eksikler kırmızı
-    değil amber: hiçbiri JARVIS'i durdurmuyor, sadece bazı araçları kapatıyor.
+    `jarvis --check` ile aynı bilgi, ama terminale gitmeden. Eksikler içi boş
+    nokta (○), hazır olanlar dolu (●): hiçbiri JARVIS'i durdurmuyor, sadece bazı araçları kapatıyor.
     """
 
     def __init__(self, cfg: Config, eksikler: list[str]) -> None:
@@ -365,16 +405,17 @@ class SistemSayfasi(QWidget):
 
     def _satir(self, ad: str, deger: str, iyi: bool) -> QWidget:
         satir = QWidget()
+        satir.setObjectName("panelSatiri")
         d = QHBoxLayout(satir)
         d.setContentsMargins(0, 0, 0, 0)
         d.setSpacing(10)
-        # Uygulama genelinde tek durum dili: renkli nokta (bkz. RiskSayaci).
+        # Uygulama genelinde tek durum dili: noktanın doluluğu (bkz. RiskSayaci).
         # ✓/✗ ikilisi IBM Plex Mono'da eksik, yedek yazı tipine düşüyor ve
         # 12px'te "V" gibi okunuyor.
-        isaret = QLabel("●")
+        isaret = QLabel("●" if iyi else "○")
         isaret.setFixedWidth(14)
         isaret.setStyleSheet(
-            f"color: {tema.YESIL if iyi else tema.AMBER};"
+            f"color: {tema.AKKOR if iyi else tema.SOLUK};"
             " background: transparent; font-size: 10px;"
         )
         etiket = QLabel(ad)
@@ -438,15 +479,21 @@ class SistemSayfasi(QWidget):
 
     def _yapilandirma(self, cfg: Config) -> QWidget:
         panel = Panel("yapılandırma", bosluk=8)
+        # Yalnızca GERÇEKTEN çalışan modeli göster: [stt].model ve [tts].model
+        # bulut sağlayıcılarının ayarı, yerel sağlayıcıda kullanılmıyor.
+        stt_model = cfg.stt.yerel_model if cfg.stt.provider == "yerel" else cfg.stt.model
+        tts_model = cfg.tts.piper_voice if cfg.tts.provider == "piper" else cfg.tts.model
+        anthropic = cfg.brain.provider == "anthropic"
+        arama = bool(cfg.secrets.tavily_api_key) or (anthropic and cfg.web.arama_etkin)
         satirlar = [
             ("beyin", cfg.brain.model),
-            ("çaba", cfg.brain.effort),
+            *([("çaba", cfg.brain.effort)] if anthropic else []),
             ("uyandırma", cfg.wake.model),
-            ("stt", f"{cfg.stt.provider} · {cfg.stt.model} · {cfg.stt.language}"),
-            ("tts", f"{cfg.tts.provider} · {cfg.tts.model}"),
+            ("stt", f"{cfg.stt.provider} · {stt_model} · {cfg.stt.language}"),
+            ("tts", f"{cfg.tts.provider} · {tts_model}"),
             ("hızlı yol", "açık" if cfg.router.enabled else "kapalı"),
             ("eşik", f"{cfg.router.similarity_threshold:.2f} · marj {cfg.router.margin:.2f}"),
-            ("web arama", "açık" if cfg.web.arama_etkin else "kapalı"),
+            ("web arama", "açık" if arama else "kapalı"),
             ("notlar", str(cfg.notlar.dizin_yolu).replace(str(Path.home()), "~")),
             ("izinli kökler", str(len(cfg.security.resolved_roots))),
             ("izinli uygulama", str(len(cfg.allowlist.apps))),
@@ -462,6 +509,7 @@ class SistemSayfasi(QWidget):
             satir.addStretch(1)
             satir.addWidget(v)
             kap = QWidget()
+            kap.setObjectName("panelSatiri")
             kap.setLayout(satir)
             satir.setContentsMargins(0, 0, 0, 0)
             panel.govde.addWidget(kap)

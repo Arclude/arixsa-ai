@@ -146,7 +146,7 @@ async def masaustu_bildirimi(baslik: str, govde: str, aciliyet: str = "normal") 
     try:
         surec = await asyncio.create_subprocess_exec(
             "notify-send",
-            "--app-name=JARVIS",
+            "--app-name=ARIXSA",
             "--icon=appointment-soon",
             f"--urgency={aciliyet}",
             baslik,
@@ -212,7 +212,7 @@ class HatirlaticiServisi:
         log.info("Hatırlatıcı tetiklendi: %r", h.mesaj)
 
         # Görsel bildirim önce — TTS başarısız olsa da kullanıcı görsün.
-        await masaustu_bildirimi(f"JARVIS · {onek}", h.mesaj, aciliyet="critical")
+        await masaustu_bildirimi(f"ARIXSA · {onek}", h.mesaj, aciliyet="critical")
 
         try:
             await self._seslendir(f"{onek}: {h.mesaj}")

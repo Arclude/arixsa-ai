@@ -1,8 +1,9 @@
-# JARVIS
+# ARIXSA
 
 Türkçe sesli AI masaüstü asistanı — CachyOS / KDE Plasma / Wayland için.
 
-"Hey Jarvis" de, konuş, o da bilgisayarı yönetsin.
+"Hey Arixsa" de, konuş, o da bilgisayarı yönetsin. (Komutlar `jarvis`
+olarak kaldı — bkz. docs/kararlar.md K-035.)
 
 ```
  Mikrofon ─▶ Uyandırma (yerel) ─▶ VAD ─▶ Whisper ──┬─▶ HIZLI YOL ──────┐
@@ -56,11 +57,16 @@ sudo pacman -S rust && cargo install kdotool
 ### 3. Geliştirme ortamı (yalnızca kodu değiştireceksen)
 
 ```bash
-uv sync --extra gui --extra router
+uv sync --all-extras          # NVIDIA yoksa: --extra gui --extra router --extra yerel
 ```
 
-`gui` arayüzü (PySide6), `router` hızlı yolu (fastembed) getirir. Kurulum
-betiği ikisini de zaten çekiyor; bu adım depoda `uv run …` çalıştırmak için.
+`gui` arayüzü (PySide6), `router` hızlı yolu (fastembed), `yerel` sesi
+(faster-whisper + piper-tts), `gpu` whisper'ı karta taşır.
+
+> **`--all-extras` kullan, tek tek ekleme.** `uv sync --extra X` ortamı *tam
+> olarak* varsayılan+X yapar ve saymadığın her ekstrayı **siler**. Örneğin
+> `uv sync --extra gui --extra router`, `yerel`i kaldırır — JARVIS açılışta
+> `No module named 'piper'` / `'faster_whisper'` verir, paket dün kuruluyken bile.
 
 Python 3.11 sabitlenmiştir ve `uv` kendi kopyasını indirir — sistem Python'una
 (3.14) dokunulmaz. Nedeni [docs/kararlar.md](docs/kararlar.md) K-001.
@@ -83,10 +89,12 @@ yerel çalışıyor:
 **Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
 
 ```bash
-uv sync --extra yerel
 uv run python -m piper.download_voices tr_TR-dfki-medium \
     --data-dir ~/.local/share/jarvis/piper
 ```
+
+(Paketler adım 3'teki `--all-extras` ile zaten geldi; burada tekrar
+`uv sync --extra yerel` çalıştırma — `gui` ve `router`'ı söker.)
 
 Whisper `small` modeli ilk çalıştırmada kendiliğinden iniyor (~480MB). Gerçek
 mikrofon kaydında ölçülen: STT 2.3 sn, TTS 0.15 sn. `base` daha hızlı ama
@@ -125,7 +133,7 @@ jarvis-gui          # pencereyi aç
 jarvis-gui --gizli  # tepsiye küçültülmüş başlat
 ```
 
-Amber enstrüman paneli, üç sekme:
+Siyah beyaz enstrüman paneli, üç sekme:
 
 | Sekme | İçerik |
 |---|---|
@@ -169,19 +177,19 @@ journalctl --user -u jarvis -f
 
 ### Örnek komutlar
 
-"Jarvis" *(kısa duraklama)* ya da "Hey Jarvis" ile uyanır. Cevaptan sonraki
+"Hey Arixsa" ile uyanır. Cevaptan sonraki
 8 saniye içinde uyandırma kelimesi gerekmez — arka arkaya komut verebilirsin.
 
-> "Hey Jarvis" … *bip* … "saat kaç"
-> "Hey Jarvis, Firefox aç"
-> "Hey Jarvis, sesi biraz kıs"
-> "Hey Jarvis, sesi yüzde otuz beş yap"
-> "Hey Jarvis, müziği durdur"
-> "Hey Jarvis, bugün ayın kaçı"
-> "Hey Jarvis, on dakika sonra çayı hatırlat"
-> "Hey Jarvis, bugün hava nasıl"
-> "Hey Jarvis, kargo şifresini not al"
-> "Hey Jarvis, Spotify'da müziği başlat"
+> "Hey Arixsa" … *bip* … "saat kaç"
+> "Hey Arixsa, Firefox aç"
+> "Hey Arixsa, sesi biraz kıs"
+> "Hey Arixsa, sesi yüzde otuz beş yap"
+> "Hey Arixsa, müziği durdur"
+> "Hey Arixsa, bugün ayın kaçı"
+> "Hey Arixsa, on dakika sonra çayı hatırlat"
+> "Hey Arixsa, bugün hava nasıl"
+> "Hey Arixsa, kargo şifresini not al"
+> "Hey Arixsa, Spotify'da müziği başlat"
 
 Bu komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
 

@@ -1,6 +1,6 @@
 """JARVIS ana döngüsü — durum makinesi.
 
-    BEKLİYOR ──"Hey Jarvis"──▶ DİNLİYOR ──sessizlik──▶ DÜŞÜNÜYOR ──▶ KONUŞUYOR ──┐
+    BEKLİYOR ──"Hey Arixsa"──▶ DİNLİYOR ──sessizlik──▶ DÜŞÜNÜYOR ──▶ KONUŞUYOR ──┐
         ▲                                                                        │
         └────────────────────────────────────────────────────────────────────────┘
 
@@ -27,6 +27,7 @@ from .brain import BrainError, beyin_olustur
 from .brain.router import Router
 from .config import Config
 from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, stage
+from .mcp_istemci import McpYoneticisi
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
 from .security.confirm import KDialogOnaylayici
@@ -85,6 +86,7 @@ class Jarvis:
         self._brain: Any | None = None
         self._router: Router | None = None
         self._hatirlatici: HatirlaticiServisi | None = None
+        self._mcp = McpYoneticisi(cfg.mcp)
 
         # --- Arayüz denetimi ------------------------------------------- #
         # Aynı anda tek tur: sesli tur ile arayüzden gelen metin komutu
@@ -121,6 +123,18 @@ class Jarvis:
     # ----------------------------------------------------------------- #
     # Kurulum
     # ----------------------------------------------------------------- #
+
+    async def _mcp_baglan(self) -> None:
+        """Harici araç sunucularına bağlan. Beyin araç listesini kurulumda
+        aldığı için `_kur()`'dan ÖNCE çağrılmalı; bağlanamayan sunucu uyarı
+        olarak gösterilir, açılışı durdurmaz."""
+        if not self._cfg.mcp.sunucular:
+            return
+        for durum in await self._mcp.baglan():
+            if not durum.bagli:
+                self._olaylar.yayinla(
+                    Olay.BILGI, metin=f"MCP sunucusu '{durum.ad}' bağlanamadı: {durum.hata}"
+                )
 
     def _kur(self, *, sadece_metin: bool = False) -> None:
         """Bileşenleri kur.
@@ -184,6 +198,8 @@ class Jarvis:
             await self._tts.aclose()
         if self._brain is not None:
             await self._brain.aclose()
+        # Beyinden SONRA: kapanırken araç çağrısı sürüyor olmasın.
+        await self._mcp.kapat()
 
     # ----------------------------------------------------------------- #
     # Arayüz denetimi (GUI → çekirdek)
@@ -244,7 +260,7 @@ class Jarvis:
                 cevap.sure_ms = (time.perf_counter() - t0) * 1000
                 basarili = True
                 self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
-                log.info("JARVIS: %r", cevap.metin)
+                log.info("ARIXSA: %r", cevap.metin)
             except (BrainError, TtsError) as exc:
                 log.error("%s", exc)
                 self._olaylar.yayinla(Olay.HATA, metin=str(exc))
@@ -265,10 +281,12 @@ class Jarvis:
 
     async def run(self, text_command: str | None = None) -> int:
         try:
+            await self._mcp_baglan()
             self._kur(sadece_metin=text_command is not None)
         except ValueError as exc:
             log.error("%s", exc)
             log.error("Eksikleri görmek için: uv run jarvis --check")
+            await self._kapat()
             return 1
 
         try:
@@ -313,10 +331,12 @@ class Jarvis:
         sesli = not eksik
 
         try:
+            await self._mcp_baglan()
             self._kur(sadece_metin=not sesli)
         except ValueError as exc:
             log.error("%s", exc)
             self._olaylar.yayinla(Olay.HATA, metin=str(exc))
+            await self._kapat()
             return
 
         try:
@@ -394,8 +414,9 @@ class Jarvis:
         with stage("beyin+tts") as s:
             cevap = await self._brain.respond(metin, on_sentence=on_sentence)
             s["chars"] = len(cevap)
-        # ayrinti boş: rozetin kendisi zaten "claude" yazıyor, tekrarlamayalım.
-        return Cevap(metin=cevap, kaynak=Kaynak.CLAUDE)
+        # Rozet genel "MODEL" yazıyor; hangi model olduğu ayrıntıda görünür.
+        # (Kaynak.CLAUDE adı tarihsel: sağlayıcı Gemini de olabilir.)
+        return Cevap(metin=cevap, kaynak=Kaynak.CLAUDE, ayrinti=self._cfg.brain.model)
 
     # ----------------------------------------------------------------- #
     # Metin modu (hata ayıklama — mikrofon/STT atlanır)
@@ -418,7 +439,7 @@ class Jarvis:
             print(f"\n[hızlı yol: {cevap.ayrinti}]")
         else:
             print("\n[Claude]")
-        print(f"JARVIS: {cevap.metin}\n")
+        print(f"ARIXSA: {cevap.metin}\n")
 
         if self._tts is not None:
             try:
@@ -449,7 +470,7 @@ class Jarvis:
         hatirlatici_gorevi = asyncio.create_task(self._hatirlatici.calistir())
 
         async with AudioCapture(self._cfg.audio) as mic:
-            log.info("JARVIS hazır — '%s' diyerek uyandır.", self._cfg.wake.model)
+            log.info("ARIXSA hazır — '%s' diyerek uyandır.", self._cfg.wake.model)
             self._asamaya_gec(Asama.BEKLIYOR)
             self._olaylar.yayinla(Olay.HAZIR, sesli=True)
 
@@ -516,7 +537,7 @@ class Jarvis:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — ısıtma başarısızlığı JARVIS'i durdurmamalı
-            log.exception("Arka plan ısıtma başarısız (JARVIS yine de çalışır)")
+            log.exception("Arka plan ısıtma başarısız (ARIXSA yine de çalışır)")
 
     async def _tts_onbellegi_isit(self) -> None:
         """Hızlı yolun sık cevaplarını önceden seslendirip diske yaz.
@@ -630,7 +651,7 @@ class Jarvis:
                 "hızlı yol" if cevap.kaynak is Kaynak.HIZLI_YOL else "beyin"
             )
             cevap.asamalar = zamanlayici.asamalar()
-            log.info("JARVIS: %r", cevap.metin)
+            log.info("ARIXSA: %r", cevap.metin)
             self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
         except BrainError as exc:
             log.error("%s", exc)

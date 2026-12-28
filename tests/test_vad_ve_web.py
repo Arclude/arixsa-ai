@@ -348,7 +348,7 @@ async def test_uyandirma_kelimesi_uctan_uca_tetikler():
     cfg = load_config()
     tts = tts_olustur(cfg)
     try:
-        pcm = await tts.synthesize("Hey Jarvis.")
+        pcm = await tts.synthesize("Hey Arixsa.")
     finally:
         await tts.aclose()
 
@@ -366,4 +366,4 @@ async def test_uyandirma_kelimesi_uctan_uca_tetikler():
     tetikledi = any(
         wake.triggered(ses[i : i + boy]) for i in range(0, len(ses) - boy, boy)
     )
-    assert tetikledi, f"'Hey Jarvis' eşik {cfg.wake.threshold} ile algılanmadı"
+    assert tetikledi, f"'Hey Arixsa' eşik {cfg.wake.threshold} ile algılanmadı"

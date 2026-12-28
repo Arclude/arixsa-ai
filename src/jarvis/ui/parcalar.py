@@ -7,12 +7,23 @@ için her durum için ayrı dosya tutmak gerekirdi. Sabit uygulama simgesi
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -77,24 +88,79 @@ def _renk(hex_kod: str, alfa: float = 1.0) -> QColor:
 # --------------------------------------------------------------------------- #
 
 def kas_etiket(metin: str) -> QLabel:
-    """Panel üstündeki küçük büyük harf başlık."""
-    e = QLabel(metin.upper())
+    """Panel üstündeki küçük başlık. Büyük harf yok: HUD'u okunur tutan
+    şey bağırmak değil, ton farkı."""
+    e = QLabel(metin)
     e.setObjectName("kasEtiket")
     return e
 
 
 class Panel(QFrame):
-    """Kenarlıklı kart. `govde` düzenine içerik eklenir."""
+    """HUD çerçevesi. `govde` düzenine içerik eklenir.
+
+    Kenarlık QSS ile değil elle çiziliyor: sağ üst köşe pahlı, sol üst ve
+    sağ alt köşede ışıklı köşebentler, başlığın yanından panel boyunca uzanan
+    kıl çizgisi. QSS bunların hiçbirini çizemiyor.
+    """
+
+    _PAH = 12
 
     def __init__(self, baslik: str = "", bosluk: int = 10) -> None:
         super().__init__()
         self.setObjectName("panel")
+        self._baslik = baslik
         dis = QVBoxLayout(self)
         dis.setContentsMargins(14, 12, 14, 14)
         dis.setSpacing(bosluk)
         if baslik:
             dis.addWidget(kas_etiket(baslik))
         self.govde = dis
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h, k = self.width() - 1, self.height() - 1, self._PAH
+
+        yol = QPainterPath()
+        yol.moveTo(0.5, 0.5)
+        yol.lineTo(w - k, 0.5)
+        yol.lineTo(w, k)
+        yol.lineTo(w, h)
+        yol.lineTo(0.5, h)
+        yol.closeSubpath()
+
+        dolgu = QLinearGradient(0, 0, 0, h)
+        dolgu.setColorAt(0, _renk(tema.KADEME, 0.80))
+        dolgu.setColorAt(1, _renk(tema.GOVDE, 0.65))
+        p.fillPath(yol, dolgu)
+        p.setPen(QPen(_renk(tema.TEL_PARLAK, 0.9), 1))
+        p.drawPath(yol)
+
+        # Köşebentler
+        p.setPen(QPen(_renk(tema.ISIK, 0.85), 2))
+        b = 12
+        p.drawPolyline([QPointF(1, b), QPointF(1, 1), QPointF(b, 1)])
+        p.drawPolyline([QPointF(w - b, h - 1), QPointF(w - 1, h - 1), QPointF(w - 1, h - b)])
+        p.setPen(QPen(_renk(tema.ISIK, 0.6), 1.5))
+        p.drawLine(QPointF(w - k + 2, 3), QPointF(w - 3, k - 2))
+
+        # Başlığın sağındaki kıl çizgisi + küçük kareler
+        if self._baslik:
+            y = 19.5
+            bas = 22 + QFontMetrics(self._baslik_fontu()).horizontalAdvance(self._baslik)
+            p.setPen(QPen(_renk(tema.TEL_PARLAK, 1.0), 1))
+            p.drawLine(QPointF(bas, y), QPointF(w - k - 10, y))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_renk(tema.ISIK, 0.7))
+            for i in range(3):
+                p.drawRect(QRectF(w - k - 30 + i * 6, y - 1.5, 3, 3))
+        p.end()
+
+    @staticmethod
+    def _baslik_fontu() -> QFont:
+        f = QFont(tema.MONO)
+        f.setPixelSize(11)
+        return f
 
 
 class OlcumKutusu(QFrame):
@@ -129,7 +195,7 @@ class Cip(QFrame):
         d.setSpacing(7)
         self._deger = QLabel(deger)
         self._deger.setObjectName("cipDeger")
-        e = QLabel(etiket.upper())
+        e = QLabel(etiket)
         e.setObjectName("cipEtiket")
         d.addWidget(self._deger)
         d.addWidget(e)
@@ -191,11 +257,159 @@ class SeviyeIzi(QWidget):
             tazelik = i / self._KOVA          # sağdaki örnekler daha parlak
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(
-                _renk(tema.AMBER, 0.20 + 0.75 * tazelik)
+                _renk(tema.ISIK, 0.20 + 0.75 * tazelik)
                 if seviye > 0.03
                 else _renk(tema.TEL_PARLAK, 0.55)
             )
             p.drawRoundedRect(QRectF(x, y, cubuk, yukseklik), 1.0, 1.0)
+        p.end()
+
+
+class IzGrafigi(QWidget):
+    """Tek bir sistem ölçümünün kayan alan grafiği: ad, anlık değer, iz.
+
+    60 örnek = son bir dakika. Değer yoksa (ör. ekran kartı okunamıyor)
+    "yok" yazar ve iz çizilmez — boş grafik, sıfır gibi okunmasın.
+    """
+
+    _ORNEK = 60
+
+    def __init__(self, ad: str, birim: str = "%", tavan: float | None = 100.0) -> None:
+        super().__init__()
+        self.setFixedHeight(46)
+        self._ad = ad
+        self._birim = birim
+        self._tavan = tavan            # None = kendi azamisine göre ölçekle
+        self._gecmis: deque[float] = deque(maxlen=self._ORNEK)
+        self._metin = "—"
+        self._ek = ""
+
+    def ekle(self, deger: float | None, metin: str | None = None, ek: str = "") -> None:
+        if deger is None:
+            self._metin = "yok"
+            self._ek = ""
+        else:
+            self._gecmis.append(deger)
+            self._metin = metin or f"{deger:.0f}{self._birim}"
+            self._ek = ek
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+
+        f = QFont(tema.MONO)
+        f.setPixelSize(10)
+        p.setFont(f)
+        p.setPen(_renk(tema.SOLUK, 1))
+        p.drawText(QRectF(0, 0, w, 14), Qt.AlignmentFlag.AlignLeft, self._ad)
+        if self._ek:
+            p.drawText(QRectF(0, 0, w - 52, 14), Qt.AlignmentFlag.AlignRight, self._ek)
+        f.setPixelSize(13)
+        f.setWeight(QFont.Weight.Medium)
+        p.setFont(f)
+        p.setPen(_renk(tema.ISIK, 1))
+        p.drawText(QRectF(0, -2, w, 16), Qt.AlignmentFlag.AlignRight, self._metin)
+
+        alan = QRectF(0, 18, w, h - 19)
+        # Izgara
+        p.setPen(QPen(_renk(tema.TEL, 1), 1, Qt.PenStyle.DotLine))
+        for oran in (0.5,):
+            y = alan.top() + alan.height() * oran
+            p.drawLine(QPointF(0, y), QPointF(w, y))
+        p.setPen(QPen(_renk(tema.TEL_PARLAK, 1), 1))
+        p.drawLine(QPointF(0, alan.bottom()), QPointF(w, alan.bottom()))
+
+        if len(self._gecmis) < 2:
+            p.end()
+            return
+        tavan = self._tavan or max(1.0, max(self._gecmis) * 1.2)
+        adim = w / (self._ORNEK - 1)
+        bas = w - adim * (len(self._gecmis) - 1)
+        noktalar = [
+            QPointF(bas + i * adim, alan.bottom() - min(1.0, v / tavan) * alan.height())
+            for i, v in enumerate(self._gecmis)
+        ]
+        yol = QPainterPath(QPointF(noktalar[0].x(), alan.bottom()))
+        for n in noktalar:
+            yol.lineTo(n)
+        yol.lineTo(noktalar[-1].x(), alan.bottom())
+        g = QLinearGradient(0, alan.top(), 0, alan.bottom())
+        g.setColorAt(0, _renk(tema.ISIK, 0.35))
+        g.setColorAt(1, _renk(tema.ISIK, 0.0))
+        p.fillPath(yol, g)
+
+        p.setPen(QPen(_renk(tema.ISIK, 0.9), 1.3))
+        p.drawPolyline(noktalar)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(_renk(tema.AKKOR, 1))
+        p.drawEllipse(noktalar[-1], 2.2, 2.2)
+        p.end()
+
+
+_GUNLER = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+_AYLAR = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz",
+          "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+
+
+class Saat(QWidget):
+    """Büyük saat + saniye halkası + Türkçe tarih. Sistem saatinden; yerel
+    ayardan bağımsız Türkçe (strftime'ın gün adı yerel ayara bağlı)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(74)
+        z = QTimer(self)
+        z.setInterval(250)
+        z.timeout.connect(self.update)
+        z.start()
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        simdi = datetime.now()
+        h = self.height()
+
+        # Saniye halkası
+        r = (h - 10) / 2
+        m = QPointF(r + 4, h / 2)
+        p.setPen(QPen(_renk(tema.TEL_PARLAK, 1), 2))
+        p.drawEllipse(m, r, r)
+        yay = QPen(_renk(tema.ISIK, 0.95), 2.5)
+        yay.setCapStyle(Qt.PenCapStyle.FlatCap)
+        p.setPen(yay)
+        saniye = simdi.second + simdi.microsecond / 1e6
+        p.drawArc(QRectF(m.x() - r, m.y() - r, 2 * r, 2 * r), 90 * 16, int(-saniye / 60 * 360 * 16))
+        for i in range(12):
+            a = math.radians(i * 30)
+            p.setPen(QPen(_renk(tema.ISIK_SOLGUN, 1), 1))
+            p.drawLine(
+                QPointF(m.x() + math.cos(a) * (r - 6), m.y() + math.sin(a) * (r - 6)),
+                QPointF(m.x() + math.cos(a) * (r - 3), m.y() + math.sin(a) * (r - 3)),
+            )
+        f = QFont(tema.MONO)
+        f.setPixelSize(11)
+        p.setFont(f)
+        p.setPen(_renk(tema.ISIK, 1))
+        p.drawText(QRectF(m.x() - r, m.y() - 8, 2 * r, 16), Qt.AlignmentFlag.AlignCenter,
+                   f"{simdi.second:02d}")
+
+        x = 2 * r + 20
+        f = QFont(tema.MONO)
+        f.setPixelSize(34)
+        f.setWeight(QFont.Weight.Light)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2)
+        p.setFont(f)
+        p.setPen(_renk(tema.METIN, 1))
+        sol_orta = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        p.drawText(QRectF(x, 2, self.width() - x, 42), sol_orta, simdi.strftime("%H:%M"))
+        f = QFont(tema.SANS)
+        f.setPixelSize(12)
+        p.setFont(f)
+        p.setPen(_renk(tema.SOLUK_ACIK, 1))
+        tarih = f"{_GUNLER[simdi.weekday()]}, {simdi.day} {_AYLAR[simdi.month - 1]} {simdi.year}"
+        p.drawText(QRectF(x, 44, self.width() - x, 18), Qt.AlignmentFlag.AlignLeft, tarih)
         p.end()
 
 
@@ -267,7 +481,7 @@ class AsamaGrafigi(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(_renk(tema.TEL, 0.9))
             p.drawRoundedRect(QRectF(bar_x, y + 7, bar_w, 7), 3.5, 3.5)
-            p.setBrush(_renk(tema.AMBER, 0.35 + 0.55 * oran))
+            p.setBrush(_renk(tema.ISIK, 0.35 + 0.55 * oran))
             p.drawRoundedRect(QRectF(bar_x, y + 7, max(3.0, bar_w * oran), 7), 3.5, 3.5)
 
             p.setPen(_renk(tema.METIN, 0.85))
@@ -284,14 +498,14 @@ class AsamaGrafigi(QWidget):
         y += 4
 
         butce_ici = toplam <= self._butce
-        vurgu = tema.AMBER if butce_ici else tema.KIRMIZI
+        vurgu = tema.ISIK if butce_ici else tema.HATA
         yazi.setPixelSize(11)
         p.setFont(yazi)
         p.setPen(_renk(tema.SOLUK, 1.0))
         p.drawText(
             QRectF(0, y, etiket_w + 40, self._SATIR),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            "TOPLAM",
+            "toplam",
         )
         p.setPen(_renk(vurgu, 1.0))
         # Tüm genişliği ver: dar dikdörtgen uzun metni SOLDAN kırpıyordu.
@@ -315,7 +529,7 @@ class RiskSayaci(QWidget):
         for seviye in ("düşük", "orta", "yüksek"):
             satir = QHBoxLayout()
             satir.setSpacing(8)
-            nokta = QLabel("●")
+            nokta = QLabel(tema.RISK_ISARET[seviye])
             nokta.setStyleSheet(
                 f"color: {tema.RISK_RENK[seviye]}; background: transparent; font-size: 10px;"
             )
@@ -339,9 +553,9 @@ class RiskSayaci(QWidget):
 # --------------------------------------------------------------------------- #
 
 _KAYNAK_ROZET = {
-    Kaynak.HIZLI_YOL: "⚡ HIZLI YOL",
-    Kaynak.CLAUDE: "◆ CLAUDE",
-    Kaynak.SISTEM: "● SİSTEM",
+    Kaynak.HIZLI_YOL: "⚡ hızlı yol",
+    Kaynak.CLAUDE: "◆ model",
+    Kaynak.SISTEM: "● sistem",
 }
 
 
@@ -371,13 +585,13 @@ class TurKarti(QFrame):
         oluk.setSpacing(3)
         zaman = QLabel(datetime.now().strftime("%H:%M"))
         zaman.setObjectName("zamanDamgasi")
-        ad = QLabel(konusan.upper())
+        ad = QLabel(konusan)
         ad.setObjectName("konusanJarvis" if jarvis else "konusan")
         oluk.addWidget(zaman)
         oluk.addWidget(ad)
         oluk.addStretch(1)
         oluk_kabi = QWidget()
-        oluk_kabi.setFixedWidth(64)
+        oluk_kabi.setFixedWidth(52)
         oluk_kabi.setLayout(oluk)
         d.addWidget(oluk_kabi)
 
@@ -423,10 +637,11 @@ class KonusmaAkisi(QScrollArea):
 
     def _bos_goster(self) -> None:
         self._bos = QLabel(
-            "KANAL AÇIK  ·  KOMUT BEKLENİYOR\n\n"
-            "mikrofona “hey jarvis” de ya da aşağıya yaz"
+            "Konuşma burada görünecek.\n"
+            "“Hey Arixsa” de ya da aşağıya yaz."
         )
         self._bos.setObjectName("bosDurum")
+        self._bos.setWordWrap(True)
         self._bos.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._duzen.insertWidget(0, self._bos)
 
@@ -464,7 +679,7 @@ class KonusmaAkisi(QScrollArea):
                 else f"{cevap.sure_ms / 1000:.2f}s"
             )
         if cevap.araclar:
-            parcalar.append("🔧 " + ", ".join(cevap.araclar))
+            parcalar.append("araç: " + ", ".join(cevap.araclar))
 
         ipucu_satirlari = [p for p in (cevap.ayrinti,) if p]
         if cevap.araclar:
@@ -472,7 +687,7 @@ class KonusmaAkisi(QScrollArea):
 
         self._ekle(
             TurKarti(
-                "jarvis",
+                "arixsa",
                 cevap.metin,
                 jarvis=True,
                 telemetri="  ·  ".join(p for p in parcalar if p),

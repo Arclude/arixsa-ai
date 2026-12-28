@@ -20,7 +20,7 @@ log = logging.getLogger("jarvis.olaylar")
 
 
 class Asama(Enum):
-    """Ses döngüsünün durumu. Arayüzdeki renkli gösterge bunu okur."""
+    """Ses döngüsünün durumu. Arayüzdeki gösterge bunu okur."""
 
     BEKLIYOR = auto()
     DINLIYOR = auto()
@@ -40,10 +40,10 @@ class Asama(Enum):
     def renk(self) -> str:
         """Gösterge rengi (hex). Tepsi simgesi ve durum küresi ortak kullanır."""
         return {
-            Asama.BEKLIYOR: "#3d4a5c",   # sönük — uykuda
-            Asama.DINLIYOR: "#22d3ee",   # camgöbeği — mikrofon açık
-            Asama.DUSUNUYOR: "#f5a524",  # kehribar — çalışıyor
-            Asama.KONUSUYOR: "#34d399",  # yeşil — cevap veriyor
+            Asama.BEKLIYOR: "#5c5c5c",   # sönük gri — uykuda, nefes alıyor
+            Asama.DINLIYOR: "#d0d0d0",   # açık gri — mikrofon açık
+            Asama.DUSUNUYOR: "#9e9e9e",  # orta gri — çalışıyor
+            Asama.KONUSUYOR: "#ffffff",  # tam beyaz — cevap veriyor
         }[self]
 
 

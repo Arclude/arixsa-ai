@@ -167,7 +167,7 @@ def _kartlar(p):
 
 def test_pencere_kurulur(pencere) -> None:
     p, _ = pencere
-    assert p.windowTitle() == "JARVIS"
+    assert p.windowTitle() == "ARIXSA"
     assert p._yigin.count() == 3, "KONUŞMA / ARAÇLAR / SİSTEM"  # noqa: SLF001
 
 
@@ -221,7 +221,7 @@ def test_sag_panel_son_turu_gosterir(pencere) -> None:
                     asamalar=[("uyandı", 110.0), ("stt", 700.0), ("hızlı yol", 31.0)]),
     )
     k = p._konusma  # noqa: SLF001
-    assert k.o_niyet._deger.text() == "saat"  # noqa: SLF001
+    assert k._baslik.text() == "saat"  # noqa: SLF001
     assert k.o_skor._deger.text() == "1.00"  # noqa: SLF001
     assert k.o_sure._deger.text() == "31ms"  # noqa: SLF001
     assert len(k.asama_grafigi._asamalar) == 3  # noqa: SLF001
@@ -237,7 +237,7 @@ def test_sistem_duyurusu_tur_sayilmaz(pencere) -> None:
     k = p._konusma  # noqa: SLF001
     assert len(_kartlar(p)) == 2, "duyuru akışta görünmeli"
     assert k.olcum_tur._deger.text() == "1", "ama tur sayılmamalı"  # noqa: SLF001
-    assert k.o_niyet._deger.text() == "saat", "son tur paneli bozulmamalı"  # noqa: SLF001
+    assert k._baslik.text() == "saat", "son tur paneli bozulmamalı"  # noqa: SLF001
 
 
 def test_tur_olcumu_asama_grafigini_tazeler(pencere) -> None:
@@ -322,7 +322,7 @@ async def test_metin_komutu_tam_tur(pencere) -> None:
     metinler = [k.govde.text() for k in _kartlar(p)]
     assert "saat kaç" in metinler, "kullanıcı kartı eklenmeli"
     assert any(m.startswith("saat ") for m in metinler[1:]), f"cevap yok: {metinler}"
-    assert p._konusma.o_niyet._deger.text() == "saat"  # noqa: SLF001
+    assert p._konusma._baslik.text() == "saat"  # noqa: SLF001
 
 
 async def test_metin_komutu_bos_girdiyi_yok_sayar(pencere) -> None:
@@ -364,3 +364,33 @@ def test_sistem_sayfasi_eksik_anahtarlari_gosterir(qt_app) -> None:
     cfg = load_config()
     sayfa = SistemSayfasi(cfg, ["ANTHROPIC_API_KEY"])
     assert sayfa is not None
+
+
+def test_palet_siyah_beyaz():
+    """Hiçbir arayüz tonu renk taşımamalı: her hex'te R = G = B."""
+    import re
+    from pathlib import Path
+
+    import jarvis.olaylar as olaylar
+    from jarvis.ui import tema
+
+    ui = Path(tema.__file__).parent
+    for dosya in [*ui.glob("*.py"), ui / "jarvis.svg", Path(olaylar.__file__)]:
+        for kod in re.findall(r"#([0-9a-fA-F]{6})\b", dosya.read_text()):
+            assert kod[:2] == kod[2:4] == kod[4:], f"{dosya.name}: #{kod} renkli"
+
+
+def test_sistem_sayfasi_calisan_modeli_gosterir(qt_app):
+    """Yerel sağlayıcıda bulut modelinin adı yazmamalı."""
+    from PySide6.QtWidgets import QLabel
+
+    from jarvis.config import load_config
+    from jarvis.ui.sayfalar import SistemSayfasi
+
+    cfg = load_config()
+    cfg.stt.provider = "yerel"
+    cfg.tts.provider = "piper"
+    sayfa = SistemSayfasi(cfg, [])  # referans tutulmazsa Qt etiketleri siler
+    metin = "\n".join(e.text() for e in sayfa.findChildren(QLabel))
+    assert cfg.stt.yerel_model in metin and cfg.tts.piper_voice in metin
+    assert cfg.stt.model not in metin and cfg.tts.model not in metin

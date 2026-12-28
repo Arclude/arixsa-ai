@@ -39,6 +39,8 @@ yerel = [
 # NVIDIA kartında whisper'ı GPU'da koşturur. ctranslate2 CUDA'yı zaten
 # destekliyor ama cuDNN/cuBLAS'ı sistemde arıyor; bu paketler kütüphaneleri
 # venv içine koyar, sisteme hiçbir şey kurulmaz (bkz. stt/yerel.py).
+# Harici araç sunucuları (Model Context Protocol). Bkz. src/jarvis/mcp_istemci.py
+mcp = ["mcp>=1.20"]
 gpu = [
     "nvidia-cublas-cu12>=12.3",
     "nvidia-cudnn-cu12>=9,<10",

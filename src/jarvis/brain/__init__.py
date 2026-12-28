@@ -23,8 +23,21 @@ def beyin_olustur(cfg: Config, tools: list[Any]) -> Any:
     Anahtar/ayar eksikse `ValueError` fırlatır — çağıran metin modunda bunu
     yutup hızlı yola düşebilir.
     """
+    tools = [t for t in tools if t.name != "web_ara" or web_ara_kullanilir(cfg)]
     if cfg.brain.provider == "openai":
         from .openai_uyumlu import OpenAIUyumluBrain
 
         return OpenAIUyumluBrain(cfg, tools)
     return Brain(cfg, tools)
+
+
+def web_ara_kullanilir(cfg: Config) -> bool:
+    """Tavily aracı modele sunulsun mu?
+
+    Anahtar yoksa hayır: araç her seferinde "kapalı" dönerdi ve prompt var
+    olmayan bir yeteneği anlatmış olurdu (K-029). Anthropic'in sunucu taraflı
+    araması açıksa da hayır: iki arama aracı modeli kararsız bırakır.
+    """
+    if not cfg.secrets.tavily_api_key:
+        return False
+    return not (cfg.brain.provider == "anthropic" and cfg.web.arama_etkin)

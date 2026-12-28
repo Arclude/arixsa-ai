@@ -1,56 +1,119 @@
-"""ÇEKİRDEK — JARVIS'in yüzü ve aynı zamanda osiloskobu.
+"""ÇEKİRDEK — ARIXSA'nın yüzü ve aynı zamanda göstergesi.
 
-Bu bir süs değil, gösterge. Üç kanal taşıyor:
+Az öğe, yumuşak hareket (docs/kararlar.md K-038):
 
-    göz açıklığı  → aşama (uykuda kısık, dinlerken sonuna kadar açık)
-    hâle yarıçapı → mikrofonun GERÇEK genliği (RMS, saniyede ~12 örnek)
-    ağız çizgisi  → düz iken sessiz, JARVIS konuşurken dalga formu
+    nokta küresi   → yavaşça döner; yüzeyi enerjiyle dalgalanır
+    dalga çizgileri→ küreyi saran üç ince eğri; dinlerken mikrofonun GERÇEK
+                     genliğiyle, konuşurken konuşma zarfıyla kabarır
+    dönen iz       → yalnızca düşünürken belirir
+    parlaklık      → aşama (sönük: bekliyor · orta gri: düşünüyor ·
+                     açık gri: dinliyor · tam beyaz: konuşuyor)
 
-Odanın öbür ucundan bakınca ne olup bittiği okunuyor; asıl amacı bu. Sesli
-asistanın göstergesi ekrana yapışıp okunacak bir metin değil, bir metreden
-görülen bir şey olmalı.
+Aşamanın adı küre üzerinde yazmaz; altındaki durum satırı söyler.
 
-Biçim referansı: köşeli çokgen kafa hattı, köşelerde düğüm noktaları, elmas
-gözler — amber fosfor HUD.
+Hiçbir değer sıçramaz: renk, hız, enerji ve iz hedefe zamanla yaklaşır.
+Yumuşatma gerçek süreye bağlıdır, kare hızı değişse de hareket aynı kalır.
+
+Nokta bulutu numpy ile hesaplanır ve derinlik kovalarına ayrılıp `drawPoints`
+ile toplu çizilir. Pencere gizliyken zamanlayıcı DURUR.
 """
 
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+import numpy as np
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QConicalGradient,
+    QPainter,
+    QPen,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import QWidget
 
 from ..olaylar import Asama
 from . import tema
 
-_DUGUM = 20          # kafa hattındaki köşe sayısı
-_KARE_MS = 40        # ~25 fps
+_KARE_MS = 25           # ~40 fps — etkin aşamalar
+_BOSTA_KARE_MS = 40     # ~25 fps — beklerken hareket yavaş, bu yeterince akıcı
+_NOKTA = 800            # küre yüzeyindeki nokta sayısı
+_KOVA = 6               # derinlik kovası (her biri tek drawPoints çağrısı)
+_DALGA_NOKTA = 240      # dalga eğrisinin köşe sayısı
+_TAU = 2 * math.pi
+_ALTIN_ACI = math.pi * (3 - math.sqrt(5))
+
+_PLUS = QPainter.CompositionMode.CompositionMode_Plus
 
 
-def _renk(hex_kod: str, alfa: float = 1.0) -> QColor:
-    c = QColor(hex_kod)
-    c.setAlphaF(alfa)
-    return c
+def _renk(c: QColor | str, alfa: float = 1.0) -> QColor:
+    r = QColor(c)
+    r.setAlphaF(max(0.0, min(1.0, alfa)))
+    return r
+
+
+def _karistir(a: QColor, b: QColor, t: float) -> QColor:
+    return QColor.fromRgbF(
+        a.redF() + (b.redF() - a.redF()) * t,
+        a.greenF() + (b.greenF() - a.greenF()) * t,
+        a.blueF() + (b.blueF() - a.blueF()) * t,
+    )
+
+
+def _yaklas(dt: float, sure: float) -> float:
+    """`sure` saniyelik zaman sabitiyle hedefe bu karede alınacak yol (0..1)."""
+    return 1 - math.exp(-dt / sure)
+
+
+def _fibonacci_kuresi(n: int) -> np.ndarray:
+    """Küre yüzeyine eşit aralıklı n nokta (n×3, birim yarıçap)."""
+    i = np.arange(n) + 0.5
+    y = 1 - 2 * i / n
+    r = np.sqrt(1 - y * y)
+    th = _ALTIN_ACI * i
+    return np.stack([np.cos(th) * r, y, np.sin(th) * r], axis=1)
+
+
+# Aşama başına: (renk, dönüş hızı rad/sn, temel enerji)
+_ASAMA_PROFILI: dict[Asama, tuple[str, float, float]] = {
+    Asama.BEKLIYOR: (tema.SOLUK, 0.18, 0.08),
+    Asama.DINLIYOR: (tema.ISIK, 0.30, 0.20),
+    Asama.DUSUNUYOR: (tema.DUSUNCE, 0.80, 0.26),
+    Asama.KONUSUYOR: (tema.AKKOR, 0.40, 0.40),
+}
 
 
 class Cekirdek(QWidget):
-    """Aşamaya ve canlı ses seviyesine tepki veren yüz."""
+    """Aşamaya ve canlı ses seviyesine tepki veren küre."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(190, 210)
+        self.setMinimumSize(320, 320)
 
         self._asama = Asama.BEKLIYOR
-        self._faz = 0.0            # nefes / tarama fazı
-        self._seviye = 0.0         # yumuşatılmış mikrofon seviyesi 0..1
+        self._t = 0.0
+        self._donus = 0.0
+        self._akis = 0.0            # dalga fazı; hızı enerjiyle artar
+        self._hiz = _ASAMA_PROFILI[Asama.BEKLIYOR][1]
+        self._iz = 0.0              # düşünme izinin görünürlüğü (0..1)
+        self._seviye = 0.0
         self._hedef_seviye = 0.0
-        self._goz = 0.28           # göz açıklığı 0..1 (yumuşatılmış)
-        self._agiz: list[float] = [0.0] * 24   # ağız dalga formu
+        self._enerji = 0.08
+        self._renk = QColor(_ASAMA_PROFILI[Asama.BEKLIYOR][0])
 
+        self._kure = _fibonacci_kuresi(_NOKTA)
+        # Her noktanın küresel koordinatı: yüzey dalgası bunlardan hesaplanır.
+        self._enlem = np.arcsin(self._kure[:, 1])
+        self._boylam = np.arctan2(self._kure[:, 2], self._kure[:, 0])
+        self._acilar = np.arange(_DALGA_NOKTA) * _TAU / _DALGA_NOKTA
+
+        self._saat = QElapsedTimer()
         self._zamanlayici = QTimer(self)
-        self._zamanlayici.setInterval(_KARE_MS)
+        self._zamanlayici.setTimerType(Qt.TimerType.PreciseTimer)
+        self._zamanlayici.setInterval(_BOSTA_KARE_MS)
         self._zamanlayici.timeout.connect(self._tik)
         self._zamanlayici.start()
 
@@ -62,47 +125,71 @@ class Cekirdek(QWidget):
         self._asama = asama
         if asama is not Asama.DINLIYOR:
             self._hedef_seviye = 0.0
+        self._zamanlayici.setInterval(
+            _BOSTA_KARE_MS if asama is Asama.BEKLIYOR else _KARE_MS
+        )
         self.update()
 
     def seviye_ayarla(self, seviye: float) -> None:
         """Mikrofon RMS'i (0..1). Yükselişte hızlı, düşüşte yavaş izlenir."""
         self._hedef_seviye = max(0.0, min(1.0, seviye))
 
+    def showEvent(self, event) -> None:  # noqa: N802 — Qt imzası
+        self._saat.invalidate()     # gizli geçen süre harekete eklenmesin
+        self._zamanlayici.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802 — Qt imzası
+        self._zamanlayici.stop()
+        super().hideEvent(event)
+
+    # ----------------------------------------------------------------- #
+    # Durum ilerletme
     # ----------------------------------------------------------------- #
 
+    def _konusma_zarfi(self) -> float:
+        """TTS genliği çekirdeğe gelmiyor; konuşma ritmini andıran sentetik
+        bir zarf. Düzenli görünmesin diye birkaç sinüsün toplamı."""
+        t = self._t
+        z = (0.55 + 0.28 * math.sin(t * 5.3) + 0.16 * math.sin(t * 8.1 + 1.3)
+             + 0.15 * math.sin(t * 2.3 + 0.4))
+        return max(0.0, min(1.0, z))
+
     def _tik(self) -> None:
-        self._faz = (self._faz + 0.075) % (2 * math.pi)
-
-        # VU ölçer davranışı: sıçrayarak yüksel, süzülerek in.
-        if self._hedef_seviye > self._seviye:
-            self._seviye += (self._hedef_seviye - self._seviye) * 0.55
+        # Ölçülen aralık: geciken kare hareketi yavaşlatmasın. Uzun takılmada
+        # sıçrama olmasın diye tavanlı.
+        if self._saat.isValid():
+            dt = min(0.1, self._saat.restart() / 1000)
         else:
-            self._seviye += (self._hedef_seviye - self._seviye) * 0.12
-
-        hedef_goz = {
-            Asama.BEKLIYOR: 0.26,
-            Asama.DINLIYOR: 1.0,
-            Asama.DUSUNUYOR: 0.55,
-            Asama.KONUSUYOR: 0.80,
-        }[self._asama]
-        self._goz += (hedef_goz - self._goz) * 0.18
-
-        if self._asama is Asama.KONUSUYOR:
-            # Konuşma dalgası — birkaç sinüsün toplamı, düzenli görünmesin.
-            self._agiz = [
-                0.42 * math.sin(self._faz * 3.0 + i * 0.95)
-                + 0.26 * math.sin(self._faz * 5.3 + i * 1.71)
-                for i in range(len(self._agiz))
-            ]
-        elif self._asama is Asama.DINLIYOR and self._seviye > 0.02:
-            self._agiz = [
-                self._seviye * 0.75 * math.sin(self._faz * 4 + i * 1.25)
-                for i in range(len(self._agiz))
-            ]
-        else:
-            self._agiz = [d * 0.75 for d in self._agiz]   # sönümlen
-
+            self._saat.start()
+            dt = self._zamanlayici.interval() / 1000
+        self._ilerlet(dt)
         self.update()
+
+    def _ilerlet(self, dt: float) -> None:
+        self._t += dt
+
+        yukseliyor = self._hedef_seviye > self._seviye
+        self._seviye += (self._hedef_seviye - self._seviye) * _yaklas(
+            dt, 0.06 if yukseliyor else 0.28)
+
+        renk_hex, hiz, taban = _ASAMA_PROFILI[self._asama]
+        yavas = _yaklas(dt, 0.45)
+        self._renk = _karistir(self._renk, QColor(renk_hex), yavas)
+        self._hiz += (hiz - self._hiz) * yavas
+        self._iz += ((self._asama is Asama.DUSUNUYOR) - self._iz) * yavas
+        self._donus = (self._donus + self._hiz * dt) % _TAU
+
+        if self._asama is Asama.DINLIYOR:
+            hedef = taban + self._seviye * 0.8
+        elif self._asama is Asama.KONUSUYOR:
+            hedef = taban * 0.6 + self._konusma_zarfi() * 0.45
+        elif self._asama is Asama.DUSUNUYOR:
+            hedef = taban + 0.04 * math.sin(self._t * 2.4)
+        else:
+            hedef = taban + 0.04 * math.sin(self._t * 1.1)     # nefes
+        self._enerji += (min(1.0, hedef) - self._enerji) * _yaklas(dt, 0.14)
+        self._akis += (0.5 + 1.6 * self._enerji) * dt
 
     # ----------------------------------------------------------------- #
     # Çizim
@@ -111,168 +198,88 @@ class Cekirdek(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802, ARG002 — Qt imzası
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setCompositionMode(_PLUS)      # üst üste binen ışık toplanır
+        m = QPointF(self.width() / 2, self.height() / 2)
+        R = min(self.width(), self.height()) / 4.4      # küre yarıçapı
+        c, e = self._renk, self._enerji
 
-        w, h = self.width(), self.height()
-        mx, my = w / 2, h / 2
-        # Kafa kasıtlı olarak küçük: hâlenin widget kenarına ÇARPMADAN sönmesi
-        # gerekiyor, yoksa gradyan dikdörtgeni dolduruyor ve parlayan bir kutu
-        # gibi görünüyor.
-        rx = min(w * 0.29, h * 0.25)
-        ry = rx * 1.34
-        self._hale_tavani = min(w, h) * 0.48
-
-        self._izgara_ciz(p, w, h)
-
-        canli = self._asama is not Asama.BEKLIYOR
-        ana = tema.AMBER if canli else tema.AMBER_SOLGUN
-        nefes = (math.sin(self._faz * (1.6 if canli else 0.7)) + 1) / 2
-        parlaklik = (0.55 + 0.45 * nefes) if canli else (0.34 + 0.16 * nefes)
-
-        noktalar = self._kafa_hatti(mx, my, rx, ry)
-
-        self._hale_ciz(p, mx, my, rx, ry, ana, parlaklik)
-        if self._asama is Asama.DUSUNUYOR:
-            self._tarama_ciz(p, noktalar)
-        self._hat_ciz(p, noktalar, ana, parlaklik)
-        self._gozler_ciz(p, mx, my, rx, ry, ana, parlaklik)
-        self._yanak_ciz(p, mx, my, rx, ry, ana)
-        self._agiz_ciz(p, mx, my, rx, ry, ana, parlaklik)
+        self._isik(p, m, R * 2.2, c, 0.10 + 0.14 * e)
+        self._dalgalar(p, m, R, c, e)
+        self._dusunme_izi(p, m, R, c)
+        self._nokta_kuresi(p, m, R, c, e)
+        self._isik(p, m, R * (0.55 + 0.35 * e), QColor(tema.AKKOR), 0.22 + 0.45 * e)
         p.end()
 
-    # -- parçalar ------------------------------------------------------- #
-
-    def _izgara_ciz(self, p: QPainter, w: int, h: int) -> None:
-        p.setPen(QPen(_renk(tema.TEL, 0.42), 1))
-        adim = 24
-        for x in range(adim, w, adim):
-            p.drawLine(x, 0, x, h)
-        for y in range(adim, h, adim):
-            p.drawLine(0, y, w, y)
-
-    def _kafa_hatti(
-        self, mx: float, my: float, rx: float, ry: float
-    ) -> list[QPointF]:
-        """Yumurta biçimi: üstte kubbe, altta çeneye doğru daralan çokgen."""
-        noktalar = []
-        for k in range(_DUGUM):
-            a = 2 * math.pi * k / _DUGUM - math.pi / 2
-            x, y = rx * math.cos(a), ry * math.sin(a)
-            if y > 0:                                  # çene tarafı daralsın
-                x *= 1 - 0.42 * (y / ry) ** 2
-            noktalar.append(QPointF(mx + x, my + y))
-        return noktalar
-
-    def _hale_ciz(
-        self, p: QPainter, mx: float, my: float,
-        rx: float, ry: float, ana: str, parlaklik: float,
-    ) -> None:
-        """Kafanın çevresindeki hâle — yarıçapı mikrofon seviyesini gösterir."""
-        taban = max(rx, ry) * 1.05
-        yaricap = min(self._hale_tavani, taban * (1.0 + 0.45 * self._seviye))
-        gradyan = QRadialGradient(mx, my, yaricap)
-        yogunluk = 0.04 + 0.26 * self._seviye + 0.03 * parlaklik
-        gradyan.setColorAt(0.0, _renk(ana, yogunluk * 0.55))
-        gradyan.setColorAt(0.42, _renk(ana, yogunluk))
-        gradyan.setColorAt(1.0, _renk(ana, 0.0))
+    @staticmethod
+    def _isik(p: QPainter, m: QPointF, r: float, c: QColor, alfa: float) -> None:
+        """Merkezden kenara yumuşakça sönen ışık."""
+        g = QRadialGradient(m, r)
+        for yer in (0.0, 0.25, 0.5, 0.75, 1.0):
+            g.setColorAt(yer, _renk(c, alfa * (1 - yer) ** 2))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(gradyan)
-        p.drawEllipse(QPointF(mx, my), yaricap, yaricap)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(m, r, r)
 
-    def _tarama_ciz(self, p: QPainter, noktalar: list[QPointF]) -> None:
-        """Düşünürken düğümler sırayla yanar — işlem sürdüğünü gösterir."""
-        bas = (self._faz / (2 * math.pi)) * _DUGUM
-        iz = 6.0
-        p.setPen(Qt.PenStyle.NoPen)
-        for k, nokta in enumerate(noktalar):
-            uzaklik = (k - bas) % _DUGUM
-            if uzaklik > iz:
-                continue
-            gucu = (1 - uzaklik / iz) ** 2
-            p.setBrush(_renk(tema.AKKOR, 0.9 * gucu))
-            p.drawEllipse(nokta, 2.6 + 1.6 * gucu, 2.6 + 1.6 * gucu)
-
-    def _hat_ciz(
-        self, p: QPainter, noktalar: list[QPointF], ana: str, parlaklik: float
-    ) -> None:
-        # Dış parlama: aynı hattı kalın ve saydam çizip ışık etkisi ver.
+    def _dalgalar(self, p: QPainter, m: QPointF, R: float, c: QColor, e: float) -> None:
+        """Küreyi saran üç eğri. Açı katsayıları tam sayı: eğri dikişsiz kapanır."""
+        a, f = self._acilar, self._akis
+        ca, sa = np.cos(a), np.sin(a)
+        genlik = 0.012 + 0.17 * e
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_renk(ana, 0.16 * parlaklik), 7))
-        p.drawPolygon(noktalar)
+        for k, (alfa, kalinlik) in enumerate(((0.75, 1.6), (0.38, 1.2), (0.20, 1.0))):
+            dalga = (0.55 * np.sin(3 * a + f * 1.3 + k * 0.8)
+                     + 0.30 * np.sin(5 * a - f * 1.9 + k * 1.5)
+                     + 0.15 * np.sin(2 * a + f * 0.7 - k))
+            r = R * (1.42 + 0.05 * k + genlik * (1 + 0.25 * k) * dalga)
+            x, y = m.x() + ca * r, m.y() + sa * r
+            p.setPen(QPen(_renk(c, alfa), kalinlik))
+            p.drawPolygon(QPolygonF(
+                [QPointF(u, v) for u, v in zip(x.tolist(), y.tolist(), strict=True)]))
 
-        p.setPen(QPen(_renk(ana, 0.55 + 0.45 * parlaklik), 1.9))
-        p.drawPolygon(noktalar)
-
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_renk(ana, 0.75 + 0.25 * parlaklik))
-        for nokta in noktalar:
-            p.drawEllipse(nokta, 2.6, 2.6)
-
-    def _gozler_ciz(
-        self, p: QPainter, mx: float, my: float,
-        rx: float, ry: float, ana: str, parlaklik: float,
-    ) -> None:
-        goz_y = my - ry * 0.16
-        # Elmas: referanstaki gibi genişlik/yükseklik dengeli olsun.
-        # İris elmasın içinde küçük bir daire — dolduran bir blob değil.
-        yariw = rx * 0.31
-        yarih = ry * 0.145 * max(0.14, self._goz)
-        iris = rx * 0.072 * (0.30 + 0.70 * self._goz)
-
-        for isaret in (-1, 1):
-            gx = mx + isaret * rx * 0.40
-
-            # Gözün etrafındaki yumuşak parlama (referanstaki hâle)
-            gradyan = QRadialGradient(gx, goz_y, yariw * 1.9)
-            gradyan.setColorAt(0.0, _renk(ana, 0.30 * self._goz * parlaklik))
-            gradyan.setColorAt(1.0, _renk(ana, 0.0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(gradyan)
-            p.drawEllipse(QPointF(gx, goz_y), yariw * 1.9, yariw * 1.9)
-
-            elmas = [
-                QPointF(gx - yariw, goz_y),
-                QPointF(gx, goz_y - yarih),
-                QPointF(gx + yariw, goz_y),
-                QPointF(gx, goz_y + yarih),
-            ]
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(_renk(ana, 0.60 + 0.40 * parlaklik), 1.7))
-            p.drawPolygon(elmas)
-
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_renk(tema.AKKOR if self._goz > 0.6 else ana, 0.85))
-            p.drawEllipse(QPointF(gx, goz_y), iris, iris)
-
-    def _yanak_ciz(
-        self, p: QPainter, mx: float, my: float, rx: float, ry: float, ana: str
-    ) -> None:
-        y = my + ry * 0.06
-        p.setPen(QPen(_renk(ana, 0.30), 1.2))
-        for isaret in (-1, 1):
-            p.drawLine(
-                QPointF(mx + isaret * rx * 0.62, y),
-                QPointF(mx + isaret * rx * 0.34, y + ry * 0.05),
-            )
-
-    def _agiz_ciz(
-        self, p: QPainter, mx: float, my: float,
-        rx: float, ry: float, ana: str, parlaklik: float,
-    ) -> None:
-        """Sessizken düz çizgi, konuşurken dalga formu."""
-        y = my + ry * 0.32
-        genislik = rx * 0.66
-        n = len(self._agiz)
-        yukseklik = ry * 0.075
-
-        noktalar = [
-            QPointF(
-                mx - genislik + (2 * genislik) * i / (n - 1),
-                y + self._agiz[i] * yukseklik,
-            )
-            for i in range(n)
-        ]
+    def _dusunme_izi(self, p: QPainter, m: QPointF, R: float, c: QColor) -> None:
+        """Düşünürken dalgaların dışında dönen, arkası sönen tek yay."""
+        if self._iz < 0.01:
+            return
+        r = R * 1.85
+        bas = -math.degrees(self._t * 2.6) % 360
+        g = QConicalGradient(m, bas)
+        g.setColorAt(0.0, _renk(tema.AKKOR, 0.9 * self._iz))
+        g.setColorAt(0.33, _renk(c, 0.0))
+        g.setColorAt(1.0, _renk(c, 0.0))
+        kalem = QPen(QBrush(g), 2)
+        kalem.setCapStyle(Qt.PenCapStyle.FlatCap)
+        p.setPen(kalem)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_renk(ana, 0.18 * parlaklik), 6))
-        p.drawPolyline(noktalar)
-        p.setPen(QPen(_renk(ana, 0.70 + 0.30 * parlaklik), 2.0))
-        p.drawPolyline(noktalar)
+        p.drawArc(QRectF(m.x() - r, m.y() - r, 2 * r, 2 * r), int(bas * 16), 120 * 16)
+
+    def _nokta_kuresi(self, p: QPainter, m: QPointF, R: float, c: QColor, e: float) -> None:
+        """3B nokta bulutu: Y ekseninde döner, X'te eğik, perspektifle
+        izdüşürülür. Yüzey enerjiyle geniş, yavaş dalgalar hâlinde kabarır."""
+        f = self._akis
+        dalga = np.sin(self._enlem * 3 + f * 1.7) * np.sin(self._boylam * 2 - f * 1.2)
+        v = self._kure * (1.0 + dalga * (0.015 + 0.12 * e))[:, None]
+
+        ay, ax = self._donus, 0.42
+        cy, sy, cx, sx = math.cos(ay), math.sin(ay), math.cos(ax), math.sin(ax)
+        x = v[:, 0] * cy + v[:, 2] * sy
+        z = -v[:, 0] * sy + v[:, 2] * cy
+        y = v[:, 1] * cx - z * sx
+        z = v[:, 1] * sx + z * cx
+
+        odak = 3.6
+        olcek = odak / (odak - z)                    # yakın nokta büyük
+        px = m.x() + x * R * olcek
+        py = m.y() + y * R * olcek
+        derinlik = (z + 1) / 2                       # 0 arka … 1 ön
+
+        kovalar = np.clip((derinlik * _KOVA).astype(int), 0, _KOVA - 1)
+        for k in range(_KOVA):
+            secili = kovalar == k
+            on = (k + 0.5) / _KOVA
+            kalem = QPen(_renk(c, 0.06 + 0.84 * on ** 1.6), 0.9 + on * 1.7)
+            kalem.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(kalem)
+            p.drawPoints([
+                QPointF(u, w)
+                for u, w in zip(px[secili].tolist(), py[secili].tolist(), strict=True)
+            ])

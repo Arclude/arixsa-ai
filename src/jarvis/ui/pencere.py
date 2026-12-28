@@ -1,4 +1,4 @@
-"""JARVIS ana penceresi — amber HUD enstrüman paneli.
+"""JARVIS ana penceresi — holografik HUD.
 
 Pencere çekirdeğe yalnızca `Jarvis`'in açık denetim metotlarıyla dokunur
 (`manuel_tetikle`, `metin_komutu`, `dinlemeyi_ayarla`, `durdur`); ters yönde
@@ -13,7 +13,7 @@ import logging
 import subprocess
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -37,7 +37,7 @@ from .sayfalar import AraclarSayfasi, KonusmaSayfasi, SistemSayfasi
 
 log = logging.getLogger("jarvis.ui")
 
-_SEKMELER = ("KONUŞMA", "ARAÇLAR", "SİSTEM")
+_SEKMELER = ("Konuşma", "Araçlar", "Sistem")
 
 
 class AnaPencere(QMainWindow):
@@ -56,7 +56,7 @@ class AnaPencere(QMainWindow):
         self._claude = 0
         self._sesli_mod = not jarvis.eksik_gereksinimler()
 
-        self.setWindowTitle("JARVIS")
+        self.setWindowTitle("ARIXSA")
         self.setWindowIcon(uygulama_simgesi())
         self.resize(1180, 780)
         self.setMinimumSize(940, 600)
@@ -116,7 +116,7 @@ class AnaPencere(QMainWindow):
 
         marka = QVBoxLayout()
         marka.setSpacing(2)
-        ad = QLabel("JARVIS")
+        ad = QLabel("ARIXSA")
         ad.setObjectName("markaAdi")
         self._marka_alt = QLabel("başlatılıyor")
         self._marka_alt.setObjectName("markaAlt")
@@ -135,7 +135,7 @@ class AnaPencere(QMainWindow):
         d.addStretch(1)
 
         self._cip_hizli = Cip("0", "hızlı yol")
-        self._cip_claude = Cip("0", "claude")
+        self._cip_claude = Cip("0", "model")
         self._cip_arac = Cip(str(len(KAYIT)), "araç")
         for cip in (self._cip_hizli, self._cip_claude, self._cip_arac):
             d.addWidget(cip)
@@ -184,7 +184,7 @@ class AnaPencere(QMainWindow):
         d.setContentsMargins(14, 12, 14, 13)
         d.setSpacing(9)
 
-        self._konus_dugmesi = QPushButton("BAS-KONUŞ")
+        self._konus_dugmesi = QPushButton("Bas-konuş")
         self._konus_dugmesi.setObjectName("konusButonu")
         self._konus_dugmesi.setToolTip(
             "Tıkla ve konuş — sustuğunda kendiliğinden biter.\n"
@@ -194,11 +194,15 @@ class AnaPencere(QMainWindow):
         d.addWidget(self._konus_dugmesi)
 
         self._giris = QLineEdit()
-        self._giris.setPlaceholderText("komut yaz…")
+        self._giris.setPlaceholderText("Bir komut yaz…")
+        # QSS yer tutucu rengini ayarlayamıyor; palet üzerinden verilir.
+        palet = self._giris.palette()
+        palet.setColor(QPalette.ColorRole.PlaceholderText, QColor(tema.SOLUK))
+        self._giris.setPalette(palet)
         self._giris.returnPressed.connect(self._metin_gonder)
         d.addWidget(self._giris, 1)
 
-        self._gonder = QPushButton("GÖNDER")
+        self._gonder = QPushButton("Gönder")
         self._gonder.clicked.connect(self._metin_gonder)
         d.addWidget(self._gonder)
         return ray
@@ -328,8 +332,8 @@ class AnaPencere(QMainWindow):
         if not eksik:
             return
         self._uyari_metni.setText(
-            "SESLİ MOD KAPALI — eksik: " + ", ".join(eksik)
-            + "   ·   pencere yazarak çalışır, ayrıntı SİSTEM sekmesinde"
+            "Sesli mod kapalı. Eksik: " + ", ".join(eksik)
+            + ". Yazarak kullanabilirsin; ayrıntı Sistem sekmesinde."
         )
         self._uyari.show()
 

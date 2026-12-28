@@ -159,6 +159,8 @@ def _kontrol_wakeword(cfg: Config) -> list[Sonuc]:
 
     from openwakeword.model import Model
 
+    from .audio.wake import model_kaynagi
+
     try:
         download_models([cfg.wake.model])
     except Exception as exc:  # noqa: BLE001
@@ -169,7 +171,7 @@ def _kontrol_wakeword(cfg: Config) -> list[Sonuc]:
 
     try:
         Model(
-            wakeword_models=[cfg.wake.model],
+            wakeword_models=[model_kaynagi(cfg.wake.model)],
             inference_framework=cfg.wake.inference_framework,
         )
     except Exception as exc:  # noqa: BLE001
@@ -222,8 +224,22 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
         )
 
     out.append(_cf_access_kontrolu(cfg))
+    out.append(_web_arama_kontrolu(cfg))
     out.extend(_yerel_ses_kontrolleri(cfg))
     return out
+
+
+def _web_arama_kontrolu(cfg: Config) -> Sonuc:
+    """Güncel bilgi için hangi arama çalışıyor — ya da hiçbiri mi?"""
+    from .brain import web_ara_kullanilir
+
+    if cfg.brain.provider == "anthropic" and cfg.web.arama_etkin:
+        return Sonuc("ok", "Web araması", "Anthropic sunucu taraflı arama")
+    if web_ara_kullanilir(cfg):
+        anahtar = cfg.secrets.tavily_api_key
+        return Sonuc("ok", "Web araması", f"Tavily · {cfg.web.tavily_derinlik} · …{anahtar[-4:]}")
+    return Sonuc("uyarı", "Web araması", "kapalı — güncel haber/döviz sorulamaz",
+                 "app.tavily.com → API anahtarını secrets.env'e TAVILY_API_KEY olarak yaz")
 
 
 def _cf_access_kontrolu(cfg: Config) -> Sonuc:
@@ -276,7 +292,7 @@ def _barge_in_kontrolu(cfg) -> Sonuc | None:
     if hedef in cikti:
         return Sonuc("ok", "Barge-in", f"açık · {hedef} ({cfg.vad.barge_in_cerceve} çerçeve)")
     return Sonuc(
-        "hata", "Barge-in", f"'{hedef}' düğümü yok — JARVIS kendini kesecek",
+        "hata", "Barge-in", f"'{hedef}' düğümü yok — ARIXSA kendini kesecek",
         "./scripts/setup-echo-cancel.sh   (sonra docs/ses-yankisi.md)",
     )
 
@@ -363,6 +379,31 @@ def _kontrol_guvenlik(cfg: Config) -> list[Sonuc]:
     return out
 
 
+def _kontrol_mcp(cfg: Config) -> list[Sonuc]:
+    """Yalnızca yapılandırmayı sınar; sunucuları başlatmaz (hızlı ve yan etkisiz)."""
+    sunucular = [s for s in cfg.mcp.sunucular if s.etkin]
+    if not sunucular:
+        return [Sonuc("ok", "MCP", "sunucu tanımlı değil")]
+    out: list[Sonuc] = []
+    try:
+        import mcp  # noqa: F401
+    except ImportError:
+        return [Sonuc("hata", "MCP", "mcp paketi kurulu değil", "uv sync --all-extras")]
+    for s in sunucular:
+        if not _komut_var(s.komut):
+            out.append(Sonuc("hata", f"MCP '{s.ad}'", f"komut bulunamadı: {s.komut}",
+                             "komutu kur ya da [[mcp.sunucular]] girdisini düzelt"))
+            continue
+        eksik = [ad for ad in s.ortam if ad not in os.environ]
+        if eksik:
+            out.append(Sonuc("uyarı", f"MCP '{s.ad}'", f"ortamda yok: {', '.join(eksik)}",
+                             "~/.config/jarvis/secrets.env içine ekle"))
+            continue
+        onaysiz = len(s.dusuk_riskli)
+        out.append(Sonuc("ok", f"MCP '{s.ad}'", f"{s.komut} · {onaysiz} araç onaysız"))
+    return out
+
+
 def _kontrol_arayuz() -> list[Sonuc]:
     """Arayüz isteğe bağlı — eksikliği hata değil, uyarı."""
     try:
@@ -391,12 +432,13 @@ def calistir(cfg: Config, hizli: bool = False) -> int:
         ("Ses", _kontrol_ses(cfg)),
         ("Sırlar ve API", _kontrol_sirlar(cfg)),
         ("Güvenlik", _kontrol_guvenlik(cfg)),
+        ("Harici araçlar (MCP)", _kontrol_mcp(cfg)),
     ]
     if not hizli:
         bolumler.insert(3, ("Uyandırma kelimesi", _kontrol_wakeword(cfg)))
 
     hata = uyari = 0
-    print("\n\033[1mJARVIS ön uçuş kontrolü\033[0m")
+    print("\n\033[1mARIXSA ön uçuş kontrolü\033[0m")
     for baslik, sonuclar in bolumler:
         print(f"\n\033[1m{baslik}\033[0m")
         for s in sonuclar:
@@ -406,10 +448,10 @@ def calistir(cfg: Config, hizli: bool = False) -> int:
 
     print()
     if hata:
-        print(f"\033[31m{hata} hata\033[0m, \033[33m{uyari} uyarı\033[0m — JARVIS başlatılamaz.")
+        print(f"\033[31m{hata} hata\033[0m, \033[33m{uyari} uyarı\033[0m — ARIXSA başlatılamaz.")
         return 1
     if uyari:
-        print(f"\033[33m{uyari} uyarı\033[0m — JARVIS çalışır, bazı araçlar devre dışı.")
+        print(f"\033[33m{uyari} uyarı\033[0m — ARIXSA çalışır, bazı araçlar devre dışı.")
         return 0
     print("\033[32mHer şey hazır.\033[0m  Başlat:  uv run jarvis")
     return 0

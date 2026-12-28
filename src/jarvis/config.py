@@ -74,10 +74,10 @@ class AudioCfg(BaseModel):
 
 class WakeCfg(BaseModel):
     # Cevaptan sonra uyandırma kelimesi istemeden komut kabul edilen süre.
-    # 0 = kapalı (her komut için "Hey Jarvis" gerekir).
+    # 0 = kapalı (her komut için "Hey Arixsa" gerekir).
     followup_s: float = Field(8.0, ge=0.0)
-    model: str = "hey_jarvis"
-    threshold: float = Field(0.5, ge=0.0, le=1.0)
+    model: str = "hey_arixsa"
+    threshold: float = Field(0.7, ge=0.0, le=1.0)
     cooldown_s: float = 2.0
     inference_framework: str = "onnx"
     beep_on_wake: bool = True
@@ -126,6 +126,9 @@ class SttCfg(BaseModel):
     # Sessizliği kırpar. Hem doğruluğu hem HIZI artırıyor: aynı kayıtta
     # filtresiz 10.59sn, filtreli 2.27sn (docs/kararlar.md K-018).
     yerel_vad_filtre: bool = True
+    # Son kullanımdan bu kadar sonra model karttan RAM'e alınır; uyandırma
+    # duyulunca geri yüklenir (K-037). 0 = hep kartta. Yalnızca CUDA'da etkili.
+    yerel_bosalt_s: float = Field(30.0, ge=0)
 
     @field_validator("provider")
     @classmethod
@@ -299,6 +302,12 @@ class WebCfg(BaseModel):
     arama_etkin: bool = True
     arama_araci: str = "web_search_20260209"
     azami_arama: int = 5
+    # Tavily: sağlayıcıdan bağımsız web araması (`web_ara` aracı). Anahtar
+    # secrets.env'de TAVILY_API_KEY; yoksa araç modele hiç sunulmaz.
+    # basic = istek başına 1 kredi, advanced = 2 kredi.
+    tavily_derinlik: str = Field("basic", pattern="^(basic|advanced|fast|ultra-fast)$")
+    tavily_azami_sonuc: int = Field(5, ge=1, le=20)
+    tavily_ulke: str = "turkey"   # sonuçları öne çıkarır, filtrelemez
 
 
 class SecurityCfg(BaseModel):
@@ -315,6 +324,43 @@ class SecurityCfg(BaseModel):
             if p.is_dir():
                 roots.append(p.resolve())
         return roots
+
+
+class McpSunucu(BaseModel):
+    """Tek bir MCP sunucusu (stdio). Sunucu JARVIS'in alt süreci olarak çalışır."""
+
+    # Araç adlarının önüne eklenir: "obsidian" + "read_note" → "obsidian__read_note"
+    ad: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,19}$")
+    komut: str
+    argumanlar: list[str] = Field(default_factory=list)
+    # Sunucuya geçirilecek ortam değişkenlerinin ADLARI (değerleri secrets.env'de).
+    # Sunucu, JARVIS'in tüm ortamını DEVRALMAZ — API anahtarlarımız sızmasın diye
+    # yalnızca PATH/HOME gibi temel değişkenler + burada adı geçenler gider.
+    ortam: list[str] = Field(default_factory=list)
+    dizin: str = ""
+    etkin: bool = True
+    # Doluysa yalnızca bu araçlar modele verilir (sunucudaki adlarıyla).
+    yalnizca: list[str] = Field(default_factory=list)
+    # Onaysız çalışacak araçlar. Varsayılan: her MCP aracı onay ister.
+    # Sunucunun kendi "salt okunur" beyanına güvenilmez (K-005) — bu liste
+    # kullanıcının bilinçli kararıdır.
+    dusuk_riskli: list[str] = Field(default_factory=list)
+
+
+class McpCfg(BaseModel):
+    baglanti_zaman_asimi_s: float = Field(20.0, gt=0)
+    cagri_zaman_asimi_s: float = Field(60.0, gt=0)
+    # Araç çıktısı bu uzunlukta kırpılır — sesli asistanda bağlam ve maliyet koruması.
+    azami_karakter: int = Field(8000, gt=0)
+    sunucular: list[McpSunucu] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _adlar_benzersiz(self) -> McpCfg:
+        adlar = [s.ad for s in self.sunucular]
+        tekrar = {a for a in adlar if adlar.count(a) > 1}
+        if tekrar:
+            raise ValueError(f"[mcp] aynı adlı sunucu birden fazla: {sorted(tekrar)}")
+        return self
 
 
 class LogCfg(BaseModel):
@@ -348,6 +394,7 @@ class Secrets(BaseModel):
     # Yalnızca [brain] cf_access = true iken gönderilir (bkz. BrainCfg).
     cf_access_client_id: str = ""
     cf_access_client_secret: str = ""
+    tavily_api_key: str = ""
 
     def cf_access_basliklari(self) -> dict[str, str]:
         """Cloudflare Access başlıkları; ikisi de doluysa."""
@@ -383,6 +430,7 @@ class Config(BaseModel):
     router: RouterCfg = Field(default_factory=RouterCfg)
     notlar: NotlarCfg = Field(default_factory=NotlarCfg)
     web: WebCfg = Field(default_factory=WebCfg)
+    mcp: McpCfg = Field(default_factory=McpCfg)
     security: SecurityCfg = Field(default_factory=SecurityCfg)
     log: LogCfg = Field(default_factory=LogCfg)
     allowlist: Allowlist = Field(default_factory=Allowlist)
@@ -421,6 +469,7 @@ def _load_secrets() -> Secrets:
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
         cf_access_client_id=os.getenv("CF_ACCESS_CLIENT_ID", ""),
         cf_access_client_secret=os.getenv("CF_ACCESS_CLIENT_SECRET", ""),
+        tavily_api_key=os.getenv("TAVILY_API_KEY", ""),
     )
 
 

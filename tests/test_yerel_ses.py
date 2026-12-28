@@ -20,6 +20,8 @@ Kilitlenen üç somut tuzak:
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import pytest
 
@@ -90,6 +92,33 @@ class SahteWhisper:
 
     def __init__(self, model, device, compute_type, cpu_threads=0, **_kw):
         SahteWhisper.kurulanlar.append((model, device, compute_type))
+        self.ad = model
+        self.model = SahteCekirdek(device)
+
+    def transcribe(self, _dalga, **_kw):
+        assert self.model.model_is_loaded
+        return SahteWhisper.cozumle(self), None
+
+
+class SahteCekirdek:
+    """ctranslate2 modelinin yükle/boşalt yüzü."""
+
+    kart_dolu = False
+
+    def __init__(self, device):
+        self.device = device
+        self.model_is_loaded = True
+        self.bosaltmalar = 0
+
+    def unload_model(self, to_cpu=False):
+        assert to_cpu  # RAM kopyası olmadan geri yükleme diske iner
+        self.model_is_loaded = False
+        self.bosaltmalar += 1
+
+    def load_model(self):
+        if SahteCekirdek.kart_dolu:
+            raise RuntimeError("CUDA failed with error out of memory")
+        self.model_is_loaded = True
 
 
 @pytest.fixture
@@ -99,6 +128,9 @@ def sahte_whisper(monkeypatch):
     from jarvis.stt.yerel import YerelModel
 
     SahteWhisper.kurulanlar = []
+    monkeypatch.setattr(SahteWhisper, "cozumle",
+                        staticmethod(lambda w: [SahteSegment(w.ad)]), raising=False)
+    monkeypatch.setattr(SahteCekirdek, "kart_dolu", False)
     monkeypatch.setattr(faster_whisper, "WhisperModel", SahteWhisper)
     YerelModel.sifirla()
     yield SahteWhisper
@@ -141,6 +173,108 @@ def test_cuda_yoksa_cpuya_duser_ve_uyarir(sahte_whisper, monkeypatch, caplog):
 
     assert sahte_whisper.kurulanlar == [("large-v3-turbo", "cpu", "int8")]
     assert "CUDA" in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# Boştayken ekran kartını bırakma (K-037)
+# --------------------------------------------------------------------------- #
+
+
+def _kart_cfg(bosalt_s: float) -> SttCfg:
+    return SttCfg(provider="yerel", yerel_model="large-v3-turbo", yerel_cihaz="cuda",
+                  yerel_hesap_tipi="int8_float16", yerel_bosalt_s=bosalt_s)
+
+
+@pytest.fixture
+def kart(sahte_whisper, monkeypatch):
+    from jarvis.stt import yerel
+
+    monkeypatch.setattr(yerel, "cuda_hazir", lambda: True)
+
+
+def _bekle(kosul, sure_s: float = 3.0) -> bool:
+    son = time.monotonic() + sure_s
+    while not kosul() and time.monotonic() < son:
+        time.sleep(0.005)
+    return kosul()
+
+
+async def _tur(cfg: SttCfg) -> str:
+    async with YerelStream(cfg, AudioCfg()) as s:
+        await s.send(np.zeros(160, dtype=np.int16))
+        return await s.finish()
+
+
+@pytest.mark.asyncio
+async def test_bosta_karttan_iner_yeni_turda_geri_yuklenir(kart):
+    cfg = _kart_cfg(0.05)
+    cekirdek = YerelModel.uyandir(cfg).model
+    assert _bekle(lambda: not cekirdek.model_is_loaded)
+
+    assert await _tur(cfg) == "large-v3-turbo"
+    # Diskten yeniden kurulmadı ve turdan sonra yine boşaldı
+    assert len(SahteWhisper.kurulanlar) == 1
+    assert _bekle(lambda: not cekirdek.model_is_loaded)
+
+
+@pytest.mark.asyncio
+async def test_cozumleme_surerken_bosalmaz(kart, monkeypatch):
+    """Segmentler tembel: süre çözümlemenin ortasında dolsa da model kartta kalmalı."""
+    def yavas(w):
+        for _ in range(10):
+            time.sleep(0.02)
+            assert w.model.model_is_loaded
+            yield SahteSegment("x")
+
+    monkeypatch.setattr(SahteWhisper, "cozumle", staticmethod(yavas))
+    assert await _tur(_kart_cfg(0.03)) == "x" * 10
+
+
+def test_kilidi_beklerken_iptal_edilen_sayac_bosaltmaz(kart):
+    model = YerelModel.uyandir(_kart_cfg(60))
+    eski = YerelModel._sayac
+    YerelModel.uyandir(_kart_cfg(60))
+    YerelModel._sure_doldu(eski)
+    assert model.model.model_is_loaded
+
+
+def test_sifir_sure_ve_cpu_hic_bosaltmaz(kart):
+    YerelModel.uyandir(_kart_cfg(0))
+    assert YerelModel._sayac is None
+    YerelModel.uyandir(SttCfg(yerel_bosalt_s=0.01))
+    assert YerelModel._sayac is None
+
+
+def test_negatif_sure_reddedilir():
+    with pytest.raises(ValueError, match="yerel_bosalt_s"):
+        SttCfg(yerel_bosalt_s=-1)
+
+
+@pytest.mark.asyncio
+async def test_kart_doluyken_cpuya_duser_sonra_karta_doner(kart, monkeypatch, caplog):
+    """Oyun kartı doldurduysa komut kaybolmamalı; düşüş de sessiz olmamalı."""
+    cfg = _kart_cfg(0.02)
+    cekirdek = YerelModel.uyandir(cfg).model
+    assert _bekle(lambda: not cekirdek.model_is_loaded)
+
+    monkeypatch.setattr(SahteCekirdek, "kart_dolu", True)
+    assert await _tur(cfg) == "small"
+    assert SahteWhisper.kurulanlar[-1] == ("small", "cpu", "int8")
+    assert "yer yok" in caplog.text
+
+    monkeypatch.setattr(SahteCekirdek, "kart_dolu", False)
+    assert await _tur(cfg) == "large-v3-turbo"
+
+
+@pytest.mark.asyncio
+async def test_cozumlemede_bellek_biterse_cpuya_duser(kart, monkeypatch):
+    def coz(w):
+        if w.model.device == "cuda":
+            raise RuntimeError("CUDA failed with error out of memory")
+        return [SahteSegment(w.ad)]
+
+    monkeypatch.setattr(SahteWhisper, "cozumle", staticmethod(coz))
+    assert await _tur(_kart_cfg(30)) == "small"
 
 
 # --------------------------------------------------------------------------- #

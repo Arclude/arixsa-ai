@@ -85,7 +85,11 @@ class Brain:
             )
             log.info("Web arama etkin (%s)", cfg.web.arama_araci)
         # Prompt yalnızca gerçekten verilen yeteneği anlatır (K-021).
-        self._sistem = sistem_promptu(arama_var=cfg.web.arama_etkin)
+        self._sistem = sistem_promptu(
+            arama_var=cfg.web.arama_etkin,
+            model=cfg.brain.model,
+            arama_araci=any(getattr(t, "name", "") == "web_ara" for t in tools),
+        )
 
     async def aclose(self) -> None:
         await self._client.close()

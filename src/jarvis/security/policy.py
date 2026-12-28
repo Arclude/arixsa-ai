@@ -65,9 +65,9 @@ class Politika:
             return Karar.hayir("kapalı modda riskli araçlar devre dışı")
 
         detay = self._parametre_ozeti(parametreler)
-        baslik = f"JARVIS: {arac_adi}"
+        baslik = f"ARIXSA: {arac_adi}"
         soru = (
-            f"JARVIS şu işlemi yapmak istiyor:\n\n"
+            f"ARIXSA şu işlemi yapmak istiyor:\n\n"
             f"  {arac_adi}\n"
             f"{detay}\n\n"
             f"İzin veriyor musun?"

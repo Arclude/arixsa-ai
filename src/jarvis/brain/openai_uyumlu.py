@@ -129,7 +129,11 @@ class OpenAIUyumluBrain:
         # Prompt modelin GERÇEK yeteneğini anlatmalı: "web aramasını kullan"
         # denip arama verilmezse model kabuktan curl çalıştırmaya kalkıyor
         # (docs/kararlar.md K-021).
-        self._sistem = sistem_promptu(arama_var=False)
+        self._sistem = sistem_promptu(
+            arama_var=False,
+            model=cfg.brain.model,
+            arama_araci=any(t.name == "web_ara" for t in tools),
+        )
 
     async def aclose(self) -> None:
         await self._client.aclose()

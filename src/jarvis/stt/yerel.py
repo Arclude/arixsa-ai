@@ -18,7 +18,10 @@ sessizliği görene kadar bekliyordu, akışın kazandırdığı süre kullanıl
 
 **Model bir kez yüklenir.** İlk yükleme modeli indirir (small ~480MB) ve
 saniyeler sürer; tur başına yeniden yüklenirse her komut o kadar gecikir.
-`YerelModel.hazirla()` açılışta çağrılır, sonrası paylaşımlı.
+`YerelModel.isit()` açılışta çağrılır, sonrası paylaşımlı.
+
+**Boştayken ekran kartını bırakır.** `yerel_bosalt_s` boyunca konuşulmazsa
+model RAM'e alınır, yeni tur başlarken geri yüklenir (docs/kararlar.md K-037).
 
 **`initial_prompt` = Deepgram'in keyterm'ü.** Onsuz "Firefox'u aç" →
 "File Fox'u aç", "Jarvis" → "Cervis" çıkıyordu; `[stt] keyterms` listesi
@@ -32,6 +35,7 @@ import ctypes
 import importlib.util
 import logging
 import re
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +46,8 @@ log = logging.getLogger("jarvis.stt")
 
 # CUDA kullanılamadığında düşülen güvenli çift.
 _CPU_HESAP = "int8"
+# Kart doluyken tek turluk yedek: turbo CPU'da ~5,6 sn sürüyor, small ~1,5 sn.
+_YEDEK_MODEL = "small"
 
 _cuda_yuklendi: bool | None = None  # None = henüz denenmedi
 
@@ -149,9 +155,24 @@ def _sadelestir(metin: str) -> str:
     return _BOSLUK.sub(" ", metin).strip()
 
 
-class YerelModel:
-    """Süreç ömrü boyunca tek whisper örneği."""
+class KartDolu(RuntimeError):
+    """Ekran kartında modele yetecek bellek yok (ör. oyun açık)."""
 
+
+def _bellek_hatasi_mi(exc: BaseException) -> bool:
+    return "out of memory" in str(exc).lower()
+
+
+class YerelModel:
+    """Süreç ömrü boyunca tek whisper örneği.
+
+    `kilit` modeli kullanan, yükleyen ve boşaltan herkesçe tutulur; böylece
+    sayaç çözümlemenin ortasında modeli karttan çekemez.
+    """
+
+    kilit = threading.RLock()
+    _sayac: threading.Timer | None = None
+    _yedek = None
     _model = None
     # Anahtar model adını DEĞİL üçlüyü tutar: cihaz ya da hesap tipi değişince
     # de yeniden yüklenmeli, yoksa ölçüm eski modeli ölçer.
@@ -204,11 +225,103 @@ class YerelModel:
         )
         return "cpu", _CPU_HESAP
 
+    # ----- kartı boştayken bırakma (K-037) ----------------------------- #
+
+    @classmethod
+    def isit(cls, cfg: SttCfg) -> bool:
+        """Modeli kullanıma hazırlar. Kart doluysa CPU yedeğini yükleyip
+        `False` döner."""
+        try:
+            cls.uyandir(cfg)
+        except KartDolu:
+            cls.yedek(cfg)
+            return False
+        return True
+
+    @classmethod
+    def uyandir(cls, cfg: SttCfg):
+        """Modeli karta geri alır ve boşaltma sayacını baştan kurar."""
+        with cls.kilit:
+            cls._sayaci_durdur()
+            try:
+                model = cls.hazirla(cfg)
+                if cls._kart_modeli(model) and not model.model.model_is_loaded:
+                    model.model.load_model()
+                    log.debug("Whisper karta geri yüklendi")
+            except RuntimeError as exc:
+                if not _bellek_hatasi_mi(exc):
+                    raise
+                cls.kart_doldu()
+                raise KartDolu(str(exc)) from exc
+            cls._yedek = None  # kart çalışıyor, yedeğin RAM'ini geri ver
+            cls.sayaci_kur(cfg)
+            return model
+
+    @classmethod
+    def kart_doldu(cls) -> None:
+        """Yarım kalmış modeli bırakır; sonraki tur kartı yeniden dener."""
+        log.warning(
+            "Ekran kartında yer yok — bu tur CPU'da '%s' ile çözümlenecek "
+            "(daha yavaş, daha az doğru)", _YEDEK_MODEL,
+        )
+        cls.sifirla()
+
+    @classmethod
+    def yedek(cls, cfg: SttCfg):
+        with cls.kilit:
+            if cls._yedek is None:
+                from faster_whisper import WhisperModel
+
+                cls._yedek = WhisperModel(
+                    _YEDEK_MODEL, device="cpu", compute_type=_CPU_HESAP,
+                    cpu_threads=cfg.yerel_is_parcacigi,
+                )
+            return cls._yedek
+
+    @classmethod
+    def sayaci_kur(cls, cfg: SttCfg) -> None:
+        with cls.kilit:
+            cls._sayaci_durdur()
+            if cfg.yerel_bosalt_s <= 0 or not cls._kart_modeli(cls._model):
+                return
+            sayac = threading.Timer(cfg.yerel_bosalt_s, lambda: cls._sure_doldu(sayac))
+            sayac.daemon = True
+            cls._sayac = sayac
+            sayac.start()
+
+    @classmethod
+    def _sayaci_durdur(cls) -> None:
+        if cls._sayac is not None:
+            cls._sayac.cancel()
+            cls._sayac = None
+
+    @classmethod
+    def _sure_doldu(cls, sayac: threading.Timer) -> None:
+        with cls.kilit:
+            # Kilidi beklerken yeni tur başlamış olabilir; `cancel()` çalışmaya
+            # başlamış sayacı durdurmaz.
+            if cls._sayac is not sayac:
+                return
+            cls._sayac = None
+            try:
+                cls._model.model.unload_model(to_cpu=True)
+            except Exception:  # noqa: BLE001 — boşaltma başarısızsa model kartta kalır
+                log.exception("Whisper karttan alınamadı")
+            else:
+                log.info("Whisper boşta — ekran kartı belleği bırakıldı")
+
+    @staticmethod
+    def _kart_modeli(model) -> bool:
+        return getattr(getattr(model, "model", None), "device", None) == "cuda"
+
     @classmethod
     def sifirla(cls) -> None:
-        """Testler ve ölçüm betiği için — yüklü modeli bırakır."""
-        cls._model = None
-        cls._anahtar = None
+        """Yüklü modeli bırakır (kart dolunca, testlerde ve ölçüm betiğinde)."""
+        with cls.kilit:
+            cls._sayaci_durdur()
+            cls._model = None
+            cls._anahtar = None
+            cls._yedek = None
 
 
 class YerelStream:
@@ -224,9 +337,20 @@ class YerelStream:
         self._cfg = cfg
         self._audio = audio
         self._tampon = bytearray()
+        self._isitma: asyncio.Task | None = None
+        self._kart_dolu = False
 
     async def __aenter__(self) -> YerelStream:
+        # Beklenmez: model kullanıcı konuşurken karta geri yüklenir.
+        if self._cfg.yerel_cihaz != "cpu":
+            self._isitma = asyncio.create_task(asyncio.to_thread(self._isit))
         return self
+
+    def _isit(self) -> None:
+        try:
+            self._kart_dolu = not YerelModel.isit(self._cfg)
+        except Exception:  # noqa: BLE001 — çözümleme yeniden dener, hata orada yükselir
+            log.exception("Whisper önden yüklenemedi")
 
     async def __aexit__(self, *_exc) -> None:
         self._tampon.clear()
@@ -247,13 +371,32 @@ class YerelStream:
         # Whisper float32 [-1, 1] bekler.
         dalga = ses.astype(np.float32) / 32768.0
 
+        if self._isitma is not None:
+            await self._isitma
+
         # Çözümleme CPU-yoğun ve bloklayıcı: olay döngüsünü kilitlememesi için
         # iş parçacığına al — yoksa çözümleme sürerken GUI ve ses donuyor.
         metin = await asyncio.to_thread(self._cozumle, dalga)
         return self._duzelt(metin)
 
     def _cozumle(self, dalga: np.ndarray) -> str:
-        model = YerelModel.hazirla(self._cfg)
+        # Kilit sonuna kadar tutulur: segmentler tembel üretiliyor.
+        with YerelModel.kilit:
+            if not self._kart_dolu:
+                try:
+                    metin = self._modelle_cozumle(YerelModel.uyandir(self._cfg), dalga)
+                    YerelModel.sayaci_kur(self._cfg)
+                    return metin
+                except KartDolu:
+                    pass
+                except RuntimeError as exc:
+                    # Model sığsa da çözümleme ek bellek istiyor.
+                    if not _bellek_hatasi_mi(exc):
+                        raise
+                    YerelModel.kart_doldu()
+            return self._modelle_cozumle(YerelModel.yedek(self._cfg), dalga)
+
+    def _modelle_cozumle(self, model, dalga: np.ndarray) -> str:
         ipucu = ", ".join(self._cfg.keyterms) + "." if self._cfg.keyterms else None
         segmentler, bilgi = model.transcribe(
             dalga,
