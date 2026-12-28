@@ -1076,3 +1076,10 @@ Derleme: `cd masaustu && cargo build --release`, çalıştırma: `target/release
 - Dar pencerede önce sağ (<1000 px), sonra sol panel (<760 px) gizlenir.
 
 Boşta işlemci %2,5-3 (önce %2); kullanım okuyucusunun payı %0,2.
+
+**Alt çubuk (Arterm'deki gibi):** etkin terminalin klasör yolu, git dalı, saat; solda yeni
+terminal ve bölme düğmeleri (sol panelden taşındı). Yolda bir klasöre tıklamak boştaki kabukta
+`cd` çalıştırır; yarım yazılmış komut önce silinir. Terminalde program çalışıyorsa ona bir şey
+yazılmaz, klasör yeni sekmede açılır. Adında denetim karakteri olan klasör de öyle. Dal,
+`git` çalıştırılmadan `HEAD` dosyasından okunur. Terminallerin çevresinde 2 px boşluk var;
+bölünmüşken etkin olan ince çerçeveyle belli olur.

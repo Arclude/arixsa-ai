@@ -159,11 +159,11 @@ fn gun_basi(t: i64) -> i64 {
     unsafe { libc::mktime(&mut tm) }
 }
 
-/// Limitin sıfırlanacağı an: bugünse "21.30", değilse "Cum 09.00".
+/// Limitin sıfırlanacağı an: bugünse "21:30", değilse "Cum 09:00".
 pub fn saat(t: i64, simdi: i64) -> String {
     const GUN: [&str; 7] = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
     let (a, b) = (yerel(t), yerel(simdi));
-    let s = format!("{:02}.{:02}", a.tm_hour, a.tm_min);
+    let s = format!("{:02}:{:02}", a.tm_hour, a.tm_min);
     if (a.tm_year, a.tm_yday) == (b.tm_year, b.tm_yday) {
         s
     } else {
