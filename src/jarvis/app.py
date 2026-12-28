@@ -168,7 +168,9 @@ class Jarvis:
             log.warning("TTS yapılandırılmamış (%s) — metin modunda seslendirme kapalı", exc)
 
         try:
-            self._brain = beyin_olustur(self._cfg, araclari_al())
+            self._brain = beyin_olustur(
+                self._cfg, araclari_al(), duyur=self._derin_duyur
+            )
         except ValueError as exc:
             if not sadece_metin:
                 raise
@@ -190,6 +192,20 @@ class Jarvis:
             cevap=Cevap(metin=metin, kaynak=Kaynak.SISTEM, ayrinti="hatırlatıcı"),
         )
         await self._duyuru_seslendir(metin)
+
+    async def _derin_duyur(self, gorev: str, sonuc: str) -> None:
+        """Arka planda biten zor işin sonucu. Süren tur varsa bitmesi beklenir."""
+        async with self._tur_kilidi:
+            if self._brain is not None:
+                # "Onu biraz aç" gibi devam komutları sonucu bilsin.
+                self._brain.disaridan_ekle(f"(devredilen iş) {gorev}", sonuc)
+            self._olaylar.yayinla(
+                Olay.CEVAP,
+                cevap=Cevap(
+                    metin=sonuc, kaynak=Kaynak.CLAUDE, ayrinti=self._cfg.brain.derin_model
+                ),
+            )
+            await self._duyuru_seslendir(sonuc)
 
     async def _onay_duyur(self, metin: str) -> None:
         """Onay penceresi açıldığında arayüzü de haberdar et."""
@@ -307,7 +323,13 @@ class Jarvis:
         """Sesli modun çalışması için eksik olanlar. Boşsa ses döngüsü açılabilir."""
         s = self._cfg.secrets
         eksik = []
-        if self._cfg.brain.provider == "openai":
+        if self._cfg.brain.provider == "claude_code":
+            from .brain.claude_code import claude_yolu
+
+            yedek = self._cfg.brain.yedek_var and s.openai_api_key
+            if claude_yolu() is None and not yedek:
+                eksik.append("Claude Code")
+        elif self._cfg.brain.provider == "openai":
             if not s.openai_api_key:
                 eksik.append("GEMINI_API_KEY / OPENAI_API_KEY")
         elif not s.anthropic_api_key:
@@ -417,9 +439,11 @@ class Jarvis:
         with stage("beyin+tts") as s:
             cevap = await self._brain.respond(metin, on_sentence=on_sentence)
             s["chars"] = len(cevap)
+        # Yedek devreye girdiyse gerçekten cevap veren model görünsün.
+        model = getattr(self._brain, "son_model", self._cfg.brain.aktif_model)
         # Rozet genel "MODEL" yazıyor; hangi model olduğu ayrıntıda görünür.
         # (Kaynak.CLAUDE adı tarihsel: sağlayıcı Gemini de olabilir.)
-        return Cevap(metin=cevap, kaynak=Kaynak.CLAUDE, ayrinti=self._cfg.brain.model)
+        return Cevap(metin=cevap, kaynak=Kaynak.CLAUDE, ayrinti=model)
 
     # ----------------------------------------------------------------- #
     # Metin modu (hata ayıklama — mikrofon/STT atlanır)
@@ -441,7 +465,7 @@ class Jarvis:
         if cevap.kaynak is Kaynak.HIZLI_YOL:
             print(f"\n[hızlı yol: {cevap.ayrinti}]")
         else:
-            print("\n[Claude]")
+            print(f"\n[{cevap.ayrinti}]")
         print(f"ARIXSA: {cevap.metin}\n")
 
         if self._tts is not None:
@@ -449,6 +473,8 @@ class Jarvis:
                 await self._seslendir(cevap.metin)
             except TtsError as exc:
                 log.warning("Seslendirilemedi: %s", exc)
+        if hasattr(self._brain, "arka_isleri_bekle"):
+            await self._brain.arka_isleri_bekle()
         return 0
 
     # ----------------------------------------------------------------- #
@@ -528,9 +554,9 @@ class Jarvis:
         return 0
 
     async def _arka_plan_isitma(self) -> None:
-        """Yönlendirici, STT ve TTS modellerini ilk komut gelmeden hazırla.
+        """Yönlendirici, STT, TTS ve beyni ilk komut gelmeden hazırla.
 
-        Üçü aynı anda: birbirini beklemeleri için sebep yok. Biri başarısız
+        Hepsi aynı anda: birbirini beklemeleri için sebep yok. Biri başarısız
         olursa diğerleri sürer.
         """
         async def yonlendirici() -> None:
@@ -544,8 +570,13 @@ class Jarvis:
             with stage("stt-ısıtma"):
                 await asyncio.to_thread(stt_hazirla, self._cfg)
 
+        async def beyin() -> None:
+            if self._brain is not None:
+                await self._brain.onden_baglan()
+
         sonuclar = await asyncio.gather(
-            yonlendirici(), stt(), self._tts_onbellegi_isit(), return_exceptions=True
+            yonlendirici(), stt(), self._tts_onbellegi_isit(), beyin(),
+            return_exceptions=True,
         )
         for sonuc in sonuclar:
             if isinstance(sonuc, Exception):

@@ -77,7 +77,17 @@ piper_data_dir = "~/.local/share/jarvis/piper"
 [brain]
 # "anthropic" = api.anthropic.com. "openai" = /v1/chat/completions konuşan
 # her sağlayıcı (Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama).
-provider = "openai"
+# "claude_code" = bilgisayardaki Claude Code girişi; API kredisi gerekmez,
+# abonelik limitinden düşer (docs/kararlar.md K-046). Bu durumda aşağıdaki
+# model + base_url YEDEK modeldir: Claude hata verirse ya da limit dolarsa o cevaplar.
+provider = "claude_code"
+
+# --- yalnızca provider="claude_code" ---
+claude_model = "claude-haiku-5-5"   # ana beyin
+derin_model = "claude-opus-5-5"     # zor işler, arka planda ("" = kapalı)
+derin_effort = "medium"
+yedek = true
+
 # Ölçüm (21 araç şemasıyla, ilk cümleye kadar — docs/kararlar.md K-028):
 #   gemini-3.1-flash-lite  3953ms / araçlı 6270ms
 #   gemini-3.5-flash-lite   805ms / araçlı 1354ms   ← seçilen
@@ -99,7 +109,7 @@ base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
 # sızardı. base_url boşken açılamaz.
 cf_access = false
 
-# --- yalnızca provider="anthropic" ---
+# --- provider="anthropic" ve "claude_code" ---
 # Sesli asistanda gecikme kritik: effort=low + adaptive thinking.
 # DİKKAT: thinking KAPATILMAZ — Opus 5'te thinking kapalıyken araç çağrıları
 # düz metin olarak yazılıp sessizce çalışmayabiliyor.

@@ -153,6 +153,14 @@ class OpenAIUyumluBrain:
         except httpx.HTTPError as exc:
             log.debug("Önden bağlanılamadı: %s", exc)
 
+    @property
+    def model(self) -> str:
+        return self._cfg.brain.model
+
+    def gecmisi_yukle(self, gecmis: list[dict]) -> None:
+        """Yedek olarak devreye girerken sohbeti ana beyinden devralır."""
+        self._gecmis = list(gecmis)
+
     def gecmisi_temizle(self) -> None:
         self._gecmis.clear()
         log.info("Sohbet geçmişi temizlendi")

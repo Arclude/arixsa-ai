@@ -205,8 +205,15 @@ class BrainCfg(BaseModel):
     # "anthropic" = api.anthropic.com (thinking + prompt cache + web arama).
     # "openai"    = /v1/chat/completions konuşan her sağlayıcı (Gemini,
     #               OpenRouter, DeepSeek, Groq, yerel Ollama).
+    # "claude_code" = bilgisayardaki Claude Code girişi (abonelik, API anahtarı
+    #               gerekmez). `model` + `base_url` bu durumda YEDEK modeldir.
     provider: str = "anthropic"
     model: str = "claude-opus-5"
+    # --- yalnızca provider="claude_code" (K-046) ---
+    claude_model: str = "claude-haiku-5-5"
+    derin_model: str = "claude-opus-5-5"   # boş = zor iş devredilmez
+    derin_effort: str = "medium"
+    yedek: bool = True
     effort: str = "low"
     # Yalnızca provider="openai": sağlayıcının düşünme adımı. Sesli asistanda
     # düşünme = doğrudan gecikme; ölçüm için bkz. docs/kararlar.md K-017.
@@ -246,7 +253,16 @@ class BrainCfg(BaseModel):
             )
         return self
 
-    @field_validator("effort")
+    @property
+    def yedek_var(self) -> bool:
+        return self.provider == "claude_code" and self.yedek and bool(self.base_url)
+
+    @property
+    def aktif_model(self) -> str:
+        """Komutlara normalde cevap veren model (yedek değil)."""
+        return self.claude_model if self.provider == "claude_code" else self.model
+
+    @field_validator("effort", "derin_effort")
     @classmethod
     def _effort(cls, v: str) -> str:
         allowed = {"low", "medium", "high", "xhigh", "max"}
@@ -257,7 +273,7 @@ class BrainCfg(BaseModel):
     @field_validator("provider")
     @classmethod
     def _provider(cls, v: str) -> str:
-        allowed = {"anthropic", "openai"}
+        allowed = {"anthropic", "openai", "claude_code"}
         if v not in allowed:
             raise ValueError(f"provider {sorted(allowed)} içinden biri olmalı")
         return v
@@ -496,6 +512,10 @@ def load_config() -> Config:
     )
     # _load_secrets() secrets.env'i ortama yüklediği için bu değişken hem
     # ortamdan hem secrets.env'den gelebilir; ikisi de TOML'u ezer.
-    if env_base := os.getenv("ANTHROPIC_BASE_URL", "").strip():
+    # Claude Code kendi terminallerine bu değişkeni api.anthropic.com olarak koyuyor.
+    # OpenAI uyumlu model için uygulanırsa Gemini anahtarı Anthropic'e giderdi.
+    env_base = os.getenv("ANTHROPIC_BASE_URL", "").strip()
+    yabanci = cfg.brain.provider != "anthropic" and "anthropic.com" in env_base
+    if env_base and not yabanci:
         cfg.brain = BrainCfg(**{**cfg.brain.model_dump(), "base_url": env_base})
     return cfg

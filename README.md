@@ -103,11 +103,12 @@ gerçek mikrofonda saçmalıyor ("hava durumu" → "Avadurumu") — ayrıntı
 
 ElevenLabs'e geçersen `config/jarvis.toml` içinde `[tts] voice_id` doldurulmalı.
 
-**Beyin sağlayıcısı seçilebilir.** `[brain] provider` iki değer alır:
+**Beyin sağlayıcısı seçilebilir.** `[brain] provider` üç değer alır:
 
 | provider | model / base_url | Notu |
 |---|---|---|
-| `"openai"` *(varsayılan)* | `gemini-3.1-flash-lite` @ `generativelanguage.googleapis.com/v1beta/openai` | `/v1/chat/completions` konuşan her servis: Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama. Sağlayıcı değiştirmek `base_url` + `model` yazmaktan ibaret. |
+| `"claude_code"` *(varsayılan)* | `claude-haiku-5-5`, zor işler `claude-opus-5-5` | Bilgisayardaki Claude Code girişi; API anahtarı gerekmez, abonelik limitinden düşer. Claude hata verirse `base_url` + `model` yedek olur (K-046). |
+| `"openai"` | `gemini-3.1-flash-lite` @ `generativelanguage.googleapis.com/v1beta/openai` | `/v1/chat/completions` konuşan her servis: Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama. Sağlayıcı değiştirmek `base_url` + `model` yazmaktan ibaret. |
 | `"anthropic"` | `claude-opus-5` | `thinking`, prompt önbelleği ve sunucu taraflı web arama yalnızca burada. |
 
 Ölçülen gecikme ve model karşılaştırması: `docs/kararlar.md` K-017.

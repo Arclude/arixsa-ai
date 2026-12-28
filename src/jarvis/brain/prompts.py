@@ -120,7 +120,32 @@ etiketleri ASLA tekrarlama — kullanıcı onları duyuyor ve anlamsız geliyor.
 """
 
 
-def sistem_promptu(arama_var: bool, model: str = "", arama_araci: bool = False) -> str:
+_DEVRET = """
+## Zor işler
+
+Araştırma, karşılaştırma, planlama, uzun analiz ya da çok adımlı bir iş istenirse
+`derin_dusun` aracıyla devret. Basit soruları ve tek adımlı komutları kendin yap.
+Web araması birkaç saniye sürer: aramadan hemen önce "Bakıyorum." de ki kullanıcı
+sessizlikte beklemesin. Diğer araçlardan önce bir şey söyleme.
+"""
+
+_DERIN = """
+## Bu görev
+
+Sana arka planda yapılacak zor bir iş devredildi. Kullanıcıya soru soramazsın;
+eksik bir şey varsa makul varsayımı yap ve söyle. Gereken araçları kullan, bilgiyi
+doğrula. Ara durum bildirme. Son cevabın sesli okunacak: en önemli sonuçla başla,
+en çok beş altı cümle kur.
+"""
+
+
+def sistem_promptu(
+    arama_var: bool,
+    model: str = "",
+    arama_araci: bool = False,
+    devredebilir: bool = False,
+    derin: bool = False,
+) -> str:
     """Modelin gerçek yeteneklerine göre sistem promptunu kurar.
 
     `model` verilirse prompt kimliği ayırır: JARVIS'i Toygar geliştirdi,
@@ -140,12 +165,13 @@ def sistem_promptu(arama_var: bool, model: str = "", arama_araci: bool = False) 
             f"kullandığın sorulursa, arka planda {model} modelinin çalıştığını "
             "söyle. Başka bir model olduğunu asla söyleme.\n"
         )
-    return _SISTEM_PROMPT_SABLON.format(
+    metin = _SISTEM_PROMPT_SABLON.format(
         kimlik=kimlik,
         arama_bolumu=(
             _ARAMA_VAR if arama_var else _ARAMA_ARACI if arama_araci else _ARAMA_YOK
         ),
     )
+    return metin + (_DEVRET if devredebilir else "") + (_DERIN if derin else "")
 
 
 # Geriye dönük ad — aramanın açık olduğu (Anthropic) hâli.

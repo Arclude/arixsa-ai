@@ -1150,3 +1150,24 @@ Ctrl+F arama, Ctrl+Shift+Z sade görünüm. Eski Ctrl+Shift+T/W/E/G kalktı.
 - Arixsa'da karşılığı olmayanlar (Ctrl+P, E, J, R, virgül, Ctrl+Shift+P/F/E) boş bırakıldı. Ctrl'li
   olanlar kabuğa gider; böylece Ctrl+R geçmiş araması çalışır.
 - Terminal araması Alacritty'nin aramasıdır: küçük harfle yazınca büyük-küçük ayırmaz.
+
+## K-046 — Ana beyin Claude Code girişiyle Haiku; yedek Gemini, zor işler Opus'ta
+
+`[brain] provider = "claude_code"`: API kredisi yerine bilgisayardaki Claude aboneliği. `claude -p`
+süreci turlar arasında açık durur (stream-json); araçlar MCP köprüsüyle (`arac_koprusu.py`, 0700 dizinde
+Unix soketi) ana sürece gelir ve aynı onay kapısından geçer. `model` + `base_url` yedek modeldir.
+
+**Ölçüm** (22 araç şeması, sahte araç sonuçları, ilk cümleye kadar): Haiku 5.5 sohbet 0,7-1,1 sn, araçlı
+1,4-1,6 sn; Sonnet 5.5 1,1 / 2,3-4,1 sn; Opus 5.5 1,4-2,1 / 2,7-3,1 sn. Web araması yaklaşık 8 sn.
+
+- Claude Code'un kendi araçları kapalıdır, yalnızca WebSearch açıktır (Tavily anahtarı yoksa).
+  Kullanıcının ayarları, hook'ları ve eklentileri yüklenmez.
+- Alt sürece gizli anahtar geçmez. ANTHROPIC_API_KEY geçseydi abonelik yerine API'den ücret yazılırdı.
+- Yedeğe yalnızca turda araç çalışmadıysa ve kullanıcı bir şey duymadıysa geçilir; yoksa iş iki kez
+  yapılırdı. Sonra Claude 5 dakika, limit dolduysa en çok 30 dakika denenmez. Sohbet ortaktır.
+- Söz kesilince süreç öldürülüp yenilenir: yarım kalan tur içinde kalırsa sonraki turda tamamlanıyor.
+  12 turda bir de yenilenir ki bağlam büyümesin.
+- `derin_dusun` işi Opus'a verir ve hemen döner; sonuç hazır olunca okunur. Aynı anda tek iş, en çok 10 dk.
+- `ANTHROPIC_BASE_URL` artık api.anthropic.com ise yedek modelin adresini ezmez: Claude Code terminalinden
+  başlatılınca Gemini anahtarı Anthropic'e gidiyordu.
+- Abonelik girişi kişisel kullanım içindir; Arixsa dağıtılırsa API anahtarına geçilmeli.

@@ -7,6 +7,7 @@ kurulum sorunları burada yakalanır.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -203,11 +204,15 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
     beyin_anahtari = (
         ("GEMINI_API_KEY / OPENAI_API_KEY", cfg.secrets.openai_api_key,
          "aistudio.google.com/apikey")
-        if cfg.brain.provider == "openai"
+        if cfg.brain.provider in ("openai", "claude_code")
         else ("ANTHROPIC_API_KEY", cfg.secrets.anthropic_api_key,
               "console.anthropic.com")
     )
-    gerekli = [beyin_anahtari]
+    if cfg.brain.provider == "claude_code":
+        out.append(_claude_code_kontrolu(cfg))
+        gerekli = [beyin_anahtari] if cfg.brain.yedek_var else []
+    else:
+        gerekli = [beyin_anahtari]
     if cfg.stt.provider == "deepgram":
         gerekli.append(
             ("DEEPGRAM_API_KEY", cfg.secrets.deepgram_api_key, "console.deepgram.com")
@@ -229,12 +234,41 @@ def _kontrol_sirlar(cfg: Config) -> list[Sonuc]:
     return out
 
 
+def _claude_code_kontrolu(cfg: Config) -> Sonuc:
+    """Claude Code kurulu ve giriş yapılmış mı? Model çağırmaz, kota harcamaz."""
+    from .brain.claude_code import alt_surec_ortami, claude_yolu
+
+    yol = claude_yolu()
+    if yol is None:
+        return Sonuc("hata", "Claude Code", "kurulu değil", "https://code.claude.com/docs")
+    try:
+        cikti = subprocess.run(
+            [yol, "auth", "status"], capture_output=True, text=True, timeout=15,
+            env=alt_surec_ortami(), check=False,
+        ).stdout
+        durum = json.loads(cikti)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return Sonuc("uyarı", "Claude Code", "giriş durumu okunamadı", "claude auth status")
+    if not durum.get("loggedIn"):
+        return Sonuc("hata", "Claude Code", "giriş yapılmamış", "claude auth login")
+    return Sonuc(
+        "ok", "Claude Code",
+        f"{durum.get('subscriptionType') or durum.get('authMethod')} · {cfg.brain.claude_model}",
+    )
+
+
 def _web_arama_kontrolu(cfg: Config) -> Sonuc:
     """Güncel bilgi için hangi arama çalışıyor — ya da hiçbiri mi?"""
     from .brain import web_ara_kullanilir
 
     if cfg.brain.provider == "anthropic" and cfg.web.arama_etkin:
         return Sonuc("ok", "Web araması", "Anthropic sunucu taraflı arama")
+    if (
+        cfg.brain.provider == "claude_code"
+        and cfg.web.arama_etkin
+        and not web_ara_kullanilir(cfg)
+    ):
+        return Sonuc("ok", "Web araması", "Claude Code · WebSearch")
     if web_ara_kullanilir(cfg):
         anahtar = cfg.secrets.tavily_api_key
         return Sonuc("ok", "Web araması", f"Tavily · {cfg.web.tavily_derinlik} · …{anahtar[-4:]}")

@@ -484,10 +484,16 @@ class SistemSayfasi(QWidget):
         stt_model = cfg.stt.yerel_model if cfg.stt.provider == "yerel" else cfg.stt.model
         tts_model = cfg.tts.piper_voice if cfg.tts.provider == "piper" else cfg.tts.model
         anthropic = cfg.brain.provider == "anthropic"
-        arama = bool(cfg.secrets.tavily_api_key) or (anthropic and cfg.web.arama_etkin)
+        claude_code = cfg.brain.provider == "claude_code"
+        arama = bool(cfg.secrets.tavily_api_key) or (
+            (anthropic or claude_code) and cfg.web.arama_etkin
+        )
         satirlar = [
-            ("beyin", cfg.brain.model),
-            *([("çaba", cfg.brain.effort)] if anthropic else []),
+            ("beyin", cfg.brain.aktif_model),
+            *([("zor işler", cfg.brain.derin_model or "kapalı"),
+               ("yedek beyin", cfg.brain.model if cfg.brain.yedek_var else "yok")]
+              if claude_code else []),
+            *([("çaba", cfg.brain.effort)] if anthropic or claude_code else []),
             ("uyandırma", cfg.wake.model),
             ("stt", f"{cfg.stt.provider} · {stt_model} · {cfg.stt.language}"),
             ("tts", f"{cfg.tts.provider} · {tts_model}"),
