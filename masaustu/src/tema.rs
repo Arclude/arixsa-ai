@@ -1,24 +1,35 @@
-//! Renkler. Arayüz siyah beyaz (K-034); terminal programları kendi renklerini kullanır.
+//! Renkler. Arayüz siyah beyaz (K-034), renk yalnızca durum içindir (K-041);
+//! terminal programları kendi renklerini kullanır.
 
 use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
 use iced::Color;
 
 pub const ZEMIN: Color = Color::BLACK;
-pub const KADEME: Color = gri(0x14);
-pub const KADEME_UST: Color = gri(0x1f);
-pub const TEL: Color = gri(0x26);
+/// Üst şerit ve yan paneller; terminal bunların arasında tam siyah kalır.
+pub const PANEL: Color = gri(0x11);
+pub const KADEME: Color = gri(0x1c);
+pub const KADEME_UST: Color = gri(0x2a);
+pub const TEL: Color = gri(0x2c);
 pub const TEL_PARLAK: Color = gri(0x6b);
 pub const METIN: Color = gri(0xe8);
-pub const SOLUK: Color = gri(0x80);
+pub const SOLUK: Color = gri(0x8a);
 pub const SOLUK_ACIK: Color = gri(0xab);
+
+/// Renk yalnızca durum bildirir: çalışıyor, sizi bekliyor, limit doluyor.
+pub const YESIL: Color = renk(0x8f, 0xcf, 0x7f);
+pub const KEHRIBAR: Color = renk(0xe9, 0xb9, 0x5c);
+pub const KIRMIZI: Color = renk(0xf2, 0x7d, 0x76);
 
 pub const UC_ZEMIN: Rgb = Rgb { r: 0, g: 0, b: 0 };
 pub const UC_METIN: Rgb = Rgb { r: 0xe0, g: 0xe0, b: 0xe0 };
 pub const UC_SECIM: Rgb = Rgb { r: 0x3a, g: 0x3a, b: 0x3a };
 
 const fn gri(v: u8) -> Color {
-    let f = v as f32 / 255.0;
-    Color { r: f, g: f, b: f, a: 1.0 }
+    renk(v, v, v)
+}
+
+const fn renk(r: u8, g: u8, b: u8) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
 /// İlk 16 renk: siyah zeminde okunaklı, hafif soluk.

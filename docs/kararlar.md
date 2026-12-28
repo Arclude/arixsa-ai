@@ -1054,3 +1054,25 @@ Boştaki %2 kürenin hareketinden. Ekran kartı belleği 43 MB. Tuşun ekrana ya
 ölçülmedi; tablodaki yalnızca programa ulaşma süresi.
 
 Derleme: `cd masaustu && cargo build --release`, çalıştırma: `target/release/arixsa`.
+
+## K-041 — Üst şerit, adlı sekmeler, renk yalnızca durum için
+
+İlk Rust tasarımı fazla sade bulundu ve sekmeler pencerenin tepesine yapışıktı.
+
+- **Üst şerit:** 5 saatlik ve haftalık limit, açık Claude Code oturumları, bugünkü token.
+  Hepsi yerel dosyalardan okunur (`kullanim.rs`, 3 sn'de bir, yalnızca eklenen satırlar);
+  ağa istek gitmez, giriş anahtarları okunmaz.
+- **Token = giriş + önbelleğe yazma + çıktı.** Önbellekten okuma katılmaz (toplamı on katına
+  çıkarıyor), ayrıntıda gösterilir. claude-mem'in arka plan kullanımı da ayrı satırdır.
+  Aynı mesaj günlükte birkaç kez geçer; `message.id` ile bir kez sayılır.
+- **Limitler** yalnızca Claude Code'un durum satırı komutuna veriliyor. `betik/arixsa-durum`
+  veriyi `~/.local/state/arixsa/limit/` altına yazar, sonra aynısını eski komuta iletir.
+  Kurulum: betik `~/.local/bin/`e, `~/.claude/settings.json` → `statusLine.command` başına.
+  Geri alma: komutun başındaki `arixsa-durum` silinir.
+- **Sekmeler:** ad, konuşmanın adı ya da klasör; aynısı varsa numaralı. Sığana kadar daralır,
+  sonra kayar. Bölmelerin başlık satırı yok, adları sekmede; başlıktan sürükleme de kalktı.
+- **Renk (K-034'e ek):** yeşil çalışıyor, kehribar sizi bekliyor / limit %75, kırmızı limit %90.
+  Nokta biçimi de değişir, renk tek işaret değildir.
+- Dar pencerede önce sağ (<1000 px), sonra sol panel (<760 px) gizlenir.
+
+Boşta işlemci %2,5-3 (önce %2); kullanım okuyucusunun payı %0,2.

@@ -259,6 +259,7 @@ impl Uc {
         let oku = |ad: &str| std::fs::read(format!("/proc/{pid}/{ad}")).unwrap_or_default();
         let ad = String::from_utf8_lossy(&oku("comm")).trim().to_owned();
         Surec {
+            pid,
             // `-e vim` gibi doğrudan açılan program kabuk sayılmaz.
             kabukta: pid == self.kabuk && KABUKLAR.contains(&ad.as_str()),
             ad,
@@ -291,6 +292,7 @@ impl Drop for Uc {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surec {
+    pub pid: u32,
     pub kabukta: bool,
     pub ad: String,
     pub argumanlar: Vec<String>,
