@@ -1240,3 +1240,17 @@ Canlı denemede Arixsa kullanıcının üstüne konuştu, konuşurken onu duymad
 
 **Ölçüm:** yapay sesle bütün döngü (gerçek uyandırma, VAD, Whisper); kendi sesinden yanlış söz kesme 0/84
 çerçeve. Kullanıcı ile Arixsa aynı anda konuşurken yankı bastırmanın kullanıcıyı kısıp kısmadığı ölçülmedi.
+
+## K-051 — ClickUp, Claude hesabındaki bağlantı üzerinden; yalnızca okuma
+
+ClickUp kullanıcının Claude hesabına zaten bağlı, ikinci bir anahtar istemek gereksizdi. `clickup_bak`
+her soru için ayrı bir `claude -p` açar (`brain/hesaplar.py`).
+
+- Hesaptaki bağlantılar 326 araç getiriyor; içinde mail gönderme ve silme de var, tanımları 278 bin
+  token. Ana beyne eklenmedi: orada hem her tur ağırlaşır hem bizim onay kapımızı atlardı.
+- Yalnızca `_OKUMA` listesi açık. Açılışta bildirilen listede fazladan tek araç varsa model çalışmadan
+  süreç öldürülür, araç kapatılıp yeniden açılır (liste `hesap-kapali-araclar.json`da saklanır).
+- `clickup_execute_operator` okuyabilse de yazabildiği için kapalı.
+- `MCP_CONNECTION_NONBLOCKING=false` şart: yoksa süreç bağlantılar yüklenmeden, araçsız başlıyor.
+- Sonuç sarmalanır: görev metnini başkası yazmış olabilir. Süre ~12 sn, ilk seferde ~25 sn.
+- Yedek model (Gemini) devredeyken sorulursa görev bilgisi Google'a gider.

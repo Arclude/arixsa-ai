@@ -231,7 +231,7 @@ kodda bypass yolu olmayan bir kontrol aşılamaz.
 
 | Risk | Araçlar | Onay | Hızlı yol |
 |---|---|---|---|
-| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal | yok | ✓ |
+| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal,<br>ClickUp görevlerini oku | yok | ✓ |
 | orta | uygulama/pencere kapat | ekrandan ya da sesle ("evet" yeter) | ✗ |
 | yüksek | program kur, dosya yaz, dosya sil, shell komutu | ekrandan (tam parametre) ya da sesle "onaylıyorum" | ✗ |
 | orta | MCP araçları | yalnızca ekrandan | ✗ |
