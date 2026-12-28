@@ -1199,3 +1199,25 @@ Eski pencere ses motorunu kendi içinde çalıştırıyordu, yeni pencere ona ba
 - Serviste kum havuzu yok ve `KillMode=process`: Arixsa'nın açtığı uygulamalar servisin altında çalışır.
 - Kalkanlar: `src/jarvis/ui/`, `jarvis-gui`, PySide6/qasync, tepsi simgesi. "Araçlar" ve "Sistem"
   sayfalarının karşılığı `jarvis --check`; tur ölçümleri günlükte.
+
+## K-049 — Onay sesle de verilir; pencere kapatma ve program kurma gerçekten çalışır
+
+"Spotify'ı kapat" onaylandığı halde yapılamıyordu (`kdotool` yok), "kur" denince de onaydan SONRA
+"izinli listede yok" çıkıyordu. Onay ayrıca elle tıklanmak zorundaydı.
+
+- Soru hem ekranda hem sesle sorulur, ilk kesin cevap geçerlidir (`SesliOnaylayici`). Cevabı model değil
+  `onay_coz` okur; K-005 değişmedi. Cümlede tanınmayan tek söz varsa onay sayılmaz. Yüksek riskte "evet"
+  yetmez, "onaylıyorum" gerekir. 30 saniye sessizlik yine reddir.
+- Dinleme, soru okunduktan sonra başlar. O sırada mikrofon yalnızca onayı dinler (`AudioCapture.ayri`),
+  yoksa "onaylıyorum" söz kesme sayılıp turu iptal ederdi. Hatırlatıcı da cevap bitene kadar bekler.
+- Sesle sorulan cümleyi araç kodu yazar. MCP araçlarının ve 60 karakterden uzun komutların böyle bir
+  cümlesi yok; onlar yalnızca ekrandan onaylanır. Panele yazılan "onaylıyorum" da sözlü cevap gibidir.
+- **Bilinen sınır:** ses kime ait ayırt edilmez, odadaki başka biri de onaylayabilir.
+- `planli` araç onaydan ÖNCE bakar: iş yapılamıyorsa boşuna sormaz, yapılabiliyorsa seçtiği hedefi
+  `Plan` içinde sabitler. Etkin pencere onay sırasında değişse de sorulan pencere kapanır.
+- Pencereler KWin betiğiyle yönetilir (`kwin.py`, `dbus-fast`), `kdotool` gerekmez. Pencere uygulamanın
+  adıyla bulunur: Spotify'ın başlığında çalan şarkı yazıyor. Kapanıp kapanmadığı denetlenir.
+- `uygulama_kur`: önce resmi depolar (`pkexec pacman`), sonra Flathub (`--user`). Yalnızca birebir ad
+  kurulur, benzerinde sorulur. AUR yok: derleme betiğini herkes yazabilir. `-Sy` yok: yarım güncelleme
+  sistemi bozar. Kurulum arka planda sürer, bitince duyurulur; Arixsa kapansa da pacman yarıda kalmaz.
+- `uygulama_ac` beyaz listede yoksa başlat menüsüne bakar; kurulan program hemen açılabilir.

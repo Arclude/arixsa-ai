@@ -13,9 +13,10 @@ kaybolmaz.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from types import TracebackType
 
 import numpy as np
@@ -27,6 +28,22 @@ log = logging.getLogger("jarvis.audio.capture")
 
 # Kuyruk tavanı ~2 saniye. Aşılırsa besleme tüketimden hızlı demektir.
 _MAX_KUYRUK = 25
+# Onay cevabı çözümlenirken söylenen de kaçmasın: ~10 saniye.
+_AYRI_KUYRUK = 125
+
+
+class AyriDinleme:
+    """`AudioCapture.ayri()` ile alınan ses; aynı `frames`/`preroll` arayüzü."""
+
+    def __init__(self, kuyruk: asyncio.Queue[np.ndarray]) -> None:
+        self._kuyruk = kuyruk
+
+    async def frames(self) -> AsyncIterator[np.ndarray]:
+        while True:
+            yield await self._kuyruk.get()
+
+    def preroll(self) -> np.ndarray:
+        return np.zeros(0, dtype=np.int16)
 
 
 class AudioCapture:
@@ -48,6 +65,9 @@ class AudioCapture:
         preroll_frames = max(1, preroll_ms // cfg.frame_ms)
         self._preroll: deque[np.ndarray] = deque(maxlen=preroll_frames)
 
+        # Onay sorusu sırasında sesin gittiği kuyruk (bkz. `ayri`)
+        self._ayri: asyncio.Queue[np.ndarray] | None = None
+
         # Duraklatma: TTS çalarken mikrofonu tüketmeyi bırakmak için
         self._paused = False
 
@@ -56,13 +76,18 @@ class AudioCapture:
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001, ARG002
         if status:
             log.debug("PortAudio durumu: %s", status)
-        if self._loop is None or self._paused:
+        if self._loop is None or (self._paused and self._ayri is None):
             return
         # indata (frames, 1) int16 — sahiplik PortAudio'da, kopyala.
         frame = indata[:, 0].copy()
         self._loop.call_soon_threadsafe(self._push, frame)
 
     def _push(self, frame: np.ndarray) -> None:
+        if self._ayri is not None:
+            if self._ayri.full():
+                self._ayri.get_nowait()
+            self._ayri.put_nowait(frame)
+            return
         self._preroll.append(frame)
         if self._queue.full():
             try:
@@ -124,6 +149,20 @@ class AudioCapture:
         """Sonsuz çerçeve akışı."""
         while True:
             yield await self._queue.get()
+
+    @contextlib.contextmanager
+    def ayri(self) -> Iterator[AyriDinleme]:
+        """Mikrofonu geçici olarak tek bir dinleyiciye verir.
+
+        Onay sorusu turun ORTASINDA sorulur. O sırada `frames()`i söz kesme ya da
+        uyandırma kelimesi dinliyor; "onaylıyorum" onlara gitseydi tur iptal
+        olurdu. Blok boyunca onlar hiç ses almaz, duraklatma durumu da değişmez.
+        """
+        self._ayri = asyncio.Queue(maxsize=_AYRI_KUYRUK)
+        try:
+            yield AyriDinleme(self._ayri)
+        finally:
+            self._ayri = None
 
     def preroll(self) -> np.ndarray:
         """Halka tamponundaki son sesi tek dizi olarak döner."""

@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from .audio.capture import AudioCapture
+from .audio.capture import AudioCapture, AyriDinleme
 from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
 from .audio.wake import WakeWordDetector
@@ -30,12 +30,12 @@ from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, stage
 from .mcp_istemci import McpYoneticisi
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
-from .security.confirm import KDialogOnaylayici
+from .security.confirm import KDialogOnaylayici, SesliOnaylayici
 from .security.policy import Politika, politika_ayarla
 from .stt import stt_akisi, stt_hazirla
 
 # Bu importlar araçları kayıt defterine yazar — kaldırma.
-from .tools import desktop, files, notes, shell, web  # noqa: F401
+from .tools import desktop, files, notes, paket, shell, web  # noqa: F401
 from .tools.registry import araclari_al, ozet
 from .tts import TtsError, tts_olustur
 from .tts.kuyruk import SeslendirmeKuyrugu
@@ -90,6 +90,12 @@ class Jarvis:
         self._router: Router | None = None
         self._hatirlatici: HatirlaticiServisi | None = None
         self._mcp = McpYoneticisi(cfg.mcp)
+        self._onaylayici: SesliOnaylayici | None = None
+        self._mic: AudioCapture | None = None  # ses döngüsü açıkken dolu
+        # Onay cevabı dinlenirken hatırlatıcı konuşmasın: hoparlörden çıkan söz
+        # mikrofona dönüp cevap sayılabilirdi.
+        self._cevap_dinlenmiyor = asyncio.Event()
+        self._cevap_dinlenmiyor.set()
 
         # --- Arayüz denetimi ------------------------------------------- #
         # Aynı anda tek tur: sesli tur ile arayüzden gelen metin komutu
@@ -153,12 +159,15 @@ class Jarvis:
 
         # Güvenlik politikası ARAÇLARDAN ÖNCE kurulmalı; kurulmazsa araçlar
         # çalışmayı reddeder (kasıtlı).
-        onaylayici = KDialogOnaylayici(
-            timeout_s=self._cfg.security.confirm_timeout_s,
-            sesli_oku=self._cfg.security.confirm_voice_readback,
-            tts_geri_cagri=self._onay_duyur,
+        sure = self._cfg.security.confirm_timeout_s
+        self._onaylayici = SesliOnaylayici(
+            KDialogOnaylayici(timeout_s=sure),
+            duyur=self._onay_duyur,
+            dinle=self._onay_dinle,
+            timeout_s=sure,
         )
-        politika_ayarla(Politika(onaylayici))
+        politika_ayarla(Politika(self._onaylayici))
+        paket.duyur_ayarla(self._kurulum_duyur)
 
         try:
             self._tts = tts_olustur(self._cfg)
@@ -191,26 +200,61 @@ class Jarvis:
             Olay.CEVAP,
             cevap=Cevap(metin=metin, kaynak=Kaynak.SISTEM, ayrinti="hatırlatıcı"),
         )
+        await self._cevap_dinlenmiyor.wait()
         await self._duyuru_seslendir(metin)
 
     async def _derin_duyur(self, gorev: str, sonuc: str) -> None:
-        """Arka planda biten zor işin sonucu. Süren tur varsa bitmesi beklenir."""
+        """Arka planda biten zor işin sonucu."""
+        await self._is_bitti(
+            f"(devredilen iş) {gorev}", sonuc, Kaynak.CLAUDE, self._cfg.brain.derin_model
+        )
+
+    async def _kurulum_duyur(self, istek: str, sonuc: str) -> None:
+        await self._is_bitti(istek, sonuc, Kaynak.SISTEM, "kurulum")
+
+    async def _is_bitti(self, istek: str, sonuc: str, kaynak: Kaynak, ayrinti: str) -> None:
+        """Arka plan işinin sonucunu duyurur. Süren tur varsa bitmesi beklenir."""
         async with self._tur_kilidi:
             if self._brain is not None:
                 # "Onu biraz aç" gibi devam komutları sonucu bilsin.
-                self._brain.disaridan_ekle(f"(devredilen iş) {gorev}", sonuc)
+                self._brain.disaridan_ekle(istek, sonuc)
             self._olaylar.yayinla(
                 Olay.CEVAP,
-                cevap=Cevap(
-                    metin=sonuc, kaynak=Kaynak.CLAUDE, ayrinti=self._cfg.brain.derin_model
-                ),
+                cevap=Cevap(metin=sonuc, kaynak=kaynak, ayrinti=ayrinti),
             )
             await self._duyuru_seslendir(sonuc)
 
     async def _onay_duyur(self, metin: str) -> None:
         """Onay penceresi açıldığında arayüzü de haberdar et."""
         self._olaylar.yayinla(Olay.BILGI, metin=metin)
-        await self._duyuru_seslendir(metin)
+        if self._cfg.security.confirm_voice_readback:
+            await self._duyuru_seslendir(metin)
+
+    async def _onay_dinle(self, ver: Callable[[str], bool]) -> None:
+        """Onay sorusunun cevabını dinler; cevap sayılmayan sözler atlanır.
+
+        Söylenen modele gitmez. Süreyi `SesliOnaylayici` tutar ve bu görevi iptal eder.
+        """
+        if self._mic is None:
+            return  # metin modu: cevap ekrandan ya da yazıyla
+        onceki = self._asama
+        endpointer = SpeechEndpointer(self._cfg.vad, self._cfg.audio)
+        self._cevap_dinlenmiyor.clear()
+        try:
+            with self._mic.ayri() as ses:
+                self._asamaya_gec(Asama.DINLIYOR)
+                while True:
+                    metin, _ = await self._dinle_ve_yaz(ses, endpointer)
+                    if not metin:
+                        continue
+                    if ver(metin):
+                        self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
+                        return
+                    log.info("Onay cevabı sayılmadı: %r", metin)
+        finally:
+            self._cevap_dinlenmiyor.set()
+            if self._asama is Asama.DINLIYOR:
+                self._asamaya_gec(onceki)
 
     async def _kapat(self) -> None:
         if self._tts is not None:
@@ -257,6 +301,10 @@ class Jarvis:
         """
         metin = metin.strip()
         if not metin:
+            return
+        # Kilitten ÖNCE: onay soran tur kilidi tutuyor.
+        if self._onaylayici is not None and self._onaylayici.cevapla(metin):
+            self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
             return
         async with self._tur_kilidi:
             self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
@@ -503,6 +551,7 @@ class Jarvis:
         hatirlatici_gorevi = asyncio.create_task(self._hatirlatici.calistir())
 
         async with AudioCapture(self._cfg.audio) as mic:
+            self._mic = mic
             log.info("ARIXSA hazır — '%s' diyerek uyandır.", self._cfg.wake.model)
             self._asamaya_gec(Asama.BEKLIYOR)
             self._olaylar.yayinla(Olay.HAZIR, sesli=True)
@@ -552,6 +601,7 @@ class Jarvis:
                     else:
                         log.info("Tekrar dinleniyor.")
 
+        self._mic = None
         isitma.cancel()
         hatirlatici_gorevi.cancel()
         return 0
@@ -774,7 +824,7 @@ class Jarvis:
     # ----------------------------------------------------------------- #
 
     async def _dinle_ve_yaz(
-        self, mic: AudioCapture, endpointer: SpeechEndpointer
+        self, mic: AudioCapture | AyriDinleme, endpointer: SpeechEndpointer
     ) -> tuple[str, float | None]:
         """Kullanıcı konuşurken sesi STT'ye akıtır, sustuğunda metni döner.
 

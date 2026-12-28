@@ -48,12 +48,6 @@ Bu betik `ydotool`, `playerctl`, `brightnessctl` kurar; `ydotoold` servisini
 ayarlar; `/dev/uinput` izinlerini düzeltir; `~/.config/jarvis/secrets.env`
 şablonunu oluşturur. sudo yalnızca pacman adımında istenir.
 
-`kdotool` (pencere kontrolü) resmi depolarda yok:
-
-```bash
-sudo pacman -S rust && cargo install kdotool
-```
-
 ### 3. Geliştirme ortamı (yalnızca kodu değiştireceksen)
 
 ```bash
@@ -238,15 +232,20 @@ kodda bypass yolu olmayan bir kontrol aşılamaz.
 | Risk | Araçlar | Onay | Hızlı yol |
 |---|---|---|---|
 | düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal | yok | ✓ |
-| orta | pencere kapat | kdialog | ✗ |
-| yüksek | dosya yaz, dosya sil, shell komutu | kdialog + tam parametre | ✗ |
+| orta | uygulama/pencere kapat | ekrandan ya da sesle ("evet" yeter) | ✗ |
+| yüksek | program kur, dosya yaz, dosya sil, shell komutu | ekrandan (tam parametre) ya da sesle "onaylıyorum" | ✗ |
+| orta | MCP araçları | yalnızca ekrandan | ✗ |
 
 Ek kurallar:
 
-- Beyaz listede olmayan uygulama/komut çalıştırılmaz (`config/allowlist.toml`).
+- Beyaz listede olmayan komut çalıştırılmaz (`config/allowlist.toml`). Uygulama açma başlat
+  menüsündekilerle sınırlıdır.
+- Sözlü onay modelden geçmez: mikrofon metnini kod okur, cümlede başka söz varsa saymaz.
+  Sesin kime ait olduğu ayırt edilmez.
+- Program yalnızca resmi depolardan (yönetici parolası ekranda sorulur) ve Flathub'dan kurulur.
 - `rm`, `dd`, `sudo`, `mkfs`… beyaz listeye eklense bile **kesinlikle** çalışmaz.
 - Onay 30 saniyede cevaplanmazsa **reddedilir** — sessizlik onay değildir.
-- `kdialog` yoksa riskli araçlar reddedilir, sessizce izin verilmez.
+- `kdialog` yoksa onay yalnızca sesle verilebilir; cevap gelmezse yine reddedilir.
 - Alt süreçler asla kabuk üzerinden çalıştırılmaz (`shell=True` yok); `;`, `|`,
   `$()`, `` ` `` içeren argümanlar reddedilir.
 - Dosya araçları yalnızca `[security] allowed_file_roots` altında çalışır —

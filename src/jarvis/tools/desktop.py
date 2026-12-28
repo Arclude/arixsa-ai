@@ -4,19 +4,24 @@ Wayland'de X11 otomasyon API'leri yok. Kullanılan yollar:
   ses        → wpctl        (PipeWire/WirePlumber)
   medya      → playerctl    (MPRIS — Spotify, tarayıcı, VLC hepsi konuşur)
   parlaklık  → brightnessctl
-  pencere    → kdotool (KWin DBus scripting); yoksa açıkça bildirilir
-  uygulama   → beyaz listeden doğrudan exec (kabuk yok)
+  pencere    → KWin betiği (bkz. kwin.py)
+  uygulama   → beyaz listeden ya da başlat menüsünden (kabuk yok)
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 
 from ..config import load_config
 from ..security.policy import Risk
+from ..security.sanitize import sarmala
+from . import kwin
 from ._run import KomutYok, baslat_ayrik, calistir, var_mi
-from .registry import jarvis_tool
+from .registry import Plan, jarvis_tool
+from .uygulamalar import Uygulama, kurulu_uygulamalar, sade, uyum
 
 log = logging.getLogger("jarvis.tools.desktop")
 
@@ -60,7 +65,7 @@ async def saat_soyle(tarih_de: bool = False) -> str:
     ornekler=["firefox aç", "terminal aç", "spotify başlat", "dosya yöneticisini aç"],
 )
 async def uygulama_ac(uygulama: str) -> str:
-    """Beyaz listedeki bir uygulamayı açar.
+    """Kurulu bir uygulamayı açar. Onay istemez.
 
     Args:
         uygulama: Uygulamanın Türkçe adı veya çalıştırılabilir adı
@@ -76,22 +81,37 @@ async def uygulama_ac(uygulama: str) -> str:
         if len(adaylar) == 1:
             komut = cfg.allowlist.apps[adaylar[0]]
         else:
-            mevcut = ", ".join(sorted(cfg.allowlist.apps))
-            return (
-                f"'{uygulama}' izinli uygulama listesinde yok. "
-                f"İzinliler: {mevcut}. "
-                f"Eklemek için config/allowlist.toml düzenlenmeli."
-            )
+            return await _menuden_ac(uygulama)
 
     try:
         pid = await baslat_ayrik([komut])
     except KomutYok:
-        return f"'{komut}' bu bilgisayarda kurulu değil."
+        return await _menuden_ac(uygulama)
     except Exception as exc:  # noqa: BLE001
         return f"{uygulama} açılamadı: {exc}"
 
     log.info("Uygulama açıldı: %s (pid %s)", komut, pid)
     return f"{uygulama} açıldı."
+
+
+async def _menuden_ac(aranan: str) -> str:
+    """Başlat menüsündeki bir uygulamayı açar. Model komut veremez: yalnızca
+    kurulu .desktop dosyalarından biri, adı açıkça tutuyorsa çalışır."""
+    menu = [u for u in await asyncio.to_thread(kurulu_uygulamalar) if u.menude]
+    puanli = [(p, u) for u in menu if (p := uyum(aranan, u.adlar, (u.kimlik,))) is not None]
+    if not puanli:
+        return f"'{aranan}' bu bilgisayarda kurulu değil."
+    en_iyi = [u for p, u in puanli if p == min(p for p, _ in puanli)]
+    if len(en_iyi) > 1:
+        secenek = ", ".join(u.adlar[0] for u in en_iyi[:6])
+        return f"'{aranan}' birden çok uygulamaya uyuyor: {secenek}. Hangisi olduğunu sor."
+    u = en_iyi[0]
+    try:
+        await baslat_ayrik(["gio", "launch", str(u.yol)])
+    except Exception as exc:  # noqa: BLE001
+        return f"{u.adlar[0]} açılamadı: {exc}"
+    log.info("Uygulama açıldı: %s", u.yol)
+    return f"{u.adlar[0]} açıldı."
 
 
 # --------------------------------------------------------------------------- #
@@ -295,56 +315,117 @@ async def parlaklik_ayarla(islem: str, miktar: int = 10) -> str:
 # --------------------------------------------------------------------------- #
 
 
+@dataclass(frozen=True)
+class _Uygulama:
+    """Bir uygulamanın açık pencereleri."""
+
+    ad: str
+    pencereler: list[kwin.Pencere]
+
+
+def _adlandir(p: kwin.Pencere, kurulu: list[Uygulama]) -> tuple[str, ...]:
+    """Pencerenin uygulama adları. Bilinmiyorsa pencere sınıfından türetilir."""
+    kimlikler = {sade(p.masa), sade(p.sinif)} - {""}
+    for u in kurulu:
+        if kimlikler & {sade(u.kimlik), sade(u.sinif)}:
+            return u.adlar
+    son = (p.masa or p.sinif).split(".")[-1]
+    return (son.replace("-", " ").title() or "Adsız",)
+
+
+def _pencere_bul(
+    aranan: str, acik: list[kwin.Pencere], kurulu: list[Uygulama], takma: dict[str, str]
+) -> _Uygulama | str:
+    """`aranan` uygulamanın pencerelerini bulur; belirsizse açıklama döner."""
+    gruplar: dict[str, list[kwin.Pencere]] = {}
+    for p in acik:
+        gruplar.setdefault(p.sinif, []).append(p)
+    adlar = {s: _adlandir(ps[0], kurulu) for s, ps in gruplar.items()}
+
+    puan: dict[str, int] = {}
+    # "terminal" gibi Türkçe söylenişler: allowlist.toml → [apps]
+    for soz in dict.fromkeys([aranan, takma.get(aranan.strip().lower(), aranan)]):
+        for s, ps in gruplar.items():
+            u = uyum(soz, adlar[s], (s, ps[0].masa))
+            if u is not None:
+                puan[s] = min(u, puan.get(s, u))
+    if puan:
+        en_iyi = [s for s, u in puan.items() if u == min(puan.values())]
+        if len(en_iyi) == 1:
+            return _Uygulama(adlar[en_iyi[0]][0], gruplar[en_iyi[0]])
+        secenek = ", ".join(adlar[s][0] for s in en_iyi)
+        return f"'{aranan}' birden çok uygulamaya uyuyor: {secenek}. Hangisi olduğunu sor."
+
+    a = sade(aranan)
+    baslikta = [p for p in acik if a and a in sade(p.baslik)]
+    if len(baslikta) == 1:
+        return _Uygulama(adlar[baslikta[0].sinif][0], baslikta)
+    if baslikta:
+        return f"'{aranan}' başlığında geçen {len(baslikta)} pencere var. Hangisi olduğunu sor."
+    liste = ", ".join(sorted({x[0] for x in adlar.values()}))
+    return f"'{aranan}' açık değil. Açık olanlar: {liste}."
+
+
 @jarvis_tool(risk=Risk.DUSUK, ornekler=["hangi pencereler açık", "açık pencereleri say"])
 async def pencere_listele() -> str:
     """Açık pencereleri listeler."""
-    if not var_mi("kdotool"):
-        return (
-            "Pencere listesi alınamıyor: kdotool kurulu değil. "
-            "Kurulum: cargo install kdotool"
-        )
-    kod, out, err = await calistir(["kdotool", "search", "--name", ".*"])
-    if kod != 0:
-        return f"Pencereler listelenemedi: {err}"
-
-    idler = [s for s in out.splitlines() if s.strip()]
-    if not idler:
+    acik = await kwin.pencereler()
+    if not acik:
         return "Açık pencere yok."
-
-    isimler = []
-    for wid in idler[:15]:
-        k, ad, _ = await calistir(["kdotool", "getwindowname", wid])
-        if k == 0 and ad:
-            isimler.append(ad)
-    return f"{len(idler)} pencere açık: " + ", ".join(isimler)
+    kurulu = await asyncio.to_thread(kurulu_uygulamalar)
+    satirlar = [
+        f"{_adlandir(p, kurulu)[0]}: {p.baslik[:80]}{' (etkin)' if p.etkin else ''}"
+        for p in acik[:20]
+    ]
+    # Başlığı web sayfası da belirleyebilir → dış veri.
+    return f"{len(acik)} pencere açık.\n" + sarmala("pencere başlıkları", "\n".join(satirlar))
 
 
 @jarvis_tool(
     risk=Risk.ORTA,  # kaydedilmemiş iş kaybettirebilir → onay ister
     ornekler=["bu pencereyi kapat", "aktif pencereyi kapat"],
+    planli=True,
 )
-async def pencere_kapat(baslik: str = "") -> str:
-    """Bir pencereyi kapatır.
+async def pencere_kapat(baslik: str = "") -> Plan | str:
+    """Bir uygulamayı ya da pencereyi kapatır. Onayı kendisi ister.
 
     Args:
-        baslik: Kapatılacak pencerenin başlığından bir parça.
-            Boş bırakılırsa etkin (aktif) pencere kapatılır.
+        baslik: Uygulamanın adı (ör. "Spotify"; bütün pencereleri kapanır) ya da
+            pencere başlığından bir parça. Boş bırakılırsa etkin pencere kapatılır.
     """
-    if not var_mi("kdotool"):
-        return "Pencere kapatılamıyor: kdotool kurulu değil (cargo install kdotool)."
-
-    if baslik:
-        kod, out, _ = await calistir(["kdotool", "search", "--name", baslik])
-        idler = [s for s in out.splitlines() if s.strip()]
-        if kod != 0 or not idler:
-            return f"'{baslik}' başlıklı pencere bulunamadı."
-        hedef = idler[0]
+    acik = await kwin.pencereler()
+    kurulu = await asyncio.to_thread(kurulu_uygulamalar)
+    if baslik.strip():
+        hedef = _pencere_bul(baslik, acik, kurulu, load_config().allowlist.apps)
+        if isinstance(hedef, str):
+            return hedef
     else:
-        kod, hedef, _ = await calistir(["kdotool", "getactivewindow"])
-        if kod != 0 or not hedef:
+        etkin = [p for p in acik if p.etkin]
+        if not etkin:
             return "Etkin pencere belirlenemedi."
+        hedef = _Uygulama(_adlandir(etkin[0], kurulu)[0], etkin)
 
-    kod, _, err = await calistir(["kdotool", "windowclose", hedef])
-    if kod != 0:
-        return f"Pencere kapatılamadı: {err}"
-    return "Pencere kapatıldı."
+    # Pencereler ŞİMDİ seçilir: onay sorulurken etkin pencere değişse de
+    # kullanıcının izin verdiği pencere kapanır.
+    sayi = len(hedef.pencereler)
+    return Plan(
+        yap=lambda: _kapat(hedef),
+        ozet="Kapatılacak:\n"
+        + "\n".join(f"  {hedef.ad}: {p.baslik[:80]}" for p in hedef.pencereler),
+        sozlu=f"{hedef.ad} kapatılsın mı?" if sayi == 1
+        else f"{hedef.ad} uygulamasının {sayi} penceresi kapatılsın mı?",
+    )
+
+
+async def _kapat(hedef: _Uygulama) -> str:
+    nolar = [p.no for p in hedef.pencereler]
+    await kwin.kapat(nolar)
+    for _ in range(8):
+        await asyncio.sleep(0.4)
+        kalan = {p.no for p in await kwin.pencereler()}.intersection(nolar)
+        if not kalan:
+            return f"{hedef.ad} kapatıldı."
+    return (
+        f"{hedef.ad} için kapatma isteği gönderildi ama hâlâ açık. "
+        "Kaydedilmemiş iş için soru soruyor olabilir."
+    )

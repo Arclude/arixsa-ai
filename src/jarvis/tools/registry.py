@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,11 +38,25 @@ class AracKaydi:
 KAYIT: dict[str, AracKaydi] = {}
 
 
+@dataclass(frozen=True)
+class Plan:
+    """`planli` bir aracın onaya sunduğu iş (K-049).
+
+    `yap` onaydan sonra çalışır ve neyi değiştireceğini zaten bilir: kullanıcı
+    neye izin verdiyse o yapılır.
+    """
+
+    yap: Callable[[], Awaitable[str]]
+    ozet: str = ""   # onay penceresinde görünen açıklama
+    sozlu: str = ""  # sesle sorulan soru; boşsa onay yalnızca ekrandan verilir
+
+
 def jarvis_tool(
     *,
     risk: Risk = Risk.DUSUK,
     name: str | None = None,
     ornekler: list[str] | None = None,
+    planli: bool = False,
 ):
     """Bir async fonksiyonu JARVIS aracına dönüştürür.
 
@@ -50,6 +64,9 @@ def jarvis_tool(
         risk: DUSUK onaysız çalışır; ORTA/YUKSEK onay ister.
         name: Araç adı (varsayılan: fonksiyon adı).
         ornekler: Bu aracı tetikleyen Türkçe ifadeler — Faz 2 hızlı yolu için.
+        planli: Fonksiyon ONAYDAN ÖNCE çalışır, bu yüzden hiçbir şeyi değiştirmez;
+            yalnızca bakar. İş yapılamıyorsa nedenini metin olarak döner (boşuna
+            onay istenmez), yapılabiliyorsa `Plan` döner.
     """
 
     def dekorator(fn: Callable):
@@ -58,9 +75,12 @@ def jarvis_tool(
                 f"{fn.__name__} async olmalı — araçlar olay döngüsünü bloklayamaz"
             )
 
+        if planli and risk is Risk.DUSUK:
+            raise ValueError("Onay istemeyen araçta plan anlamsız")
+
         arac_adi = name or fn.__name__
 
-        kapili = functools.wraps(fn)(_kapiyla_sar(arac_adi, risk, fn))
+        kapili = functools.wraps(fn)(_kapiyla_sar(arac_adi, risk, fn, planli=planli))
 
         tool = beta_async_tool(kapili, name=arac_adi)
 
@@ -77,15 +97,30 @@ def jarvis_tool(
     return dekorator
 
 
-def _kapiyla_sar(arac_adi: str, risk: Risk, fn: Callable) -> Callable:
+def _kapiyla_sar(
+    arac_adi: str, risk: Risk, fn: Callable, *, planli: bool = False
+) -> Callable:
     """Fonksiyonu onay kapısıyla sarar. Hem yerel hem harici (MCP) araçlar
     buradan geçer — kapının tek bir uygulaması olsun diye."""
 
     async def kapili(**kwargs):
+        plan = Plan(yap=lambda: fn(**kwargs))
+        if planli:
+            try:
+                sonuc = await fn(**kwargs)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Araç '%s' hazırlanamadı", arac_adi)
+                return f"Araç hatası ({arac_adi}): {exc}"
+            if not isinstance(sonuc, Plan):
+                return sonuc
+            plan = sonuc
+
         # 1) Yetkilendirme. Politika yoksa bu bir kurulum hatasıdır:
         #    gürültülü logla ama turu düşürme — ve gövdeyi ÇALIŞTIRMA.
         try:
-            karar = await politika_al().yetkilendir(arac_adi, risk, kwargs)
+            karar = await politika_al().yetkilendir(
+                arac_adi, risk, kwargs, ozet=plan.ozet, sozlu=plan.sozlu
+            )
         except RuntimeError:
             log.error(
                 "Güvenlik politikası kurulmamış — '%s' reddedildi. "
@@ -103,7 +138,7 @@ def _kapiyla_sar(arac_adi: str, risk: Risk, fn: Callable) -> Callable:
 
         # 2) Yalnızca yetki verildiyse gövde çalışır.
         try:
-            return await fn(**kwargs)
+            return await plan.yap()
         except Exception as exc:  # noqa: BLE001
             # Araç hatası tüm turu düşürmemeli — model toparlayabilsin.
             log.exception("Araç '%s' hata verdi", arac_adi)

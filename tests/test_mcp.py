@@ -23,7 +23,7 @@ class SayanOnaylayici:
         self.cevap = cevap
         self.cagrilar: list[tuple[str, Risk]] = []
 
-    async def sor(self, baslik: str, soru: str, risk: Risk) -> bool:  # noqa: ARG002
+    async def sor(self, baslik: str, soru: str, risk: Risk, sozlu: str = "") -> bool:  # noqa: ARG002
         self.cagrilar.append((baslik, risk))
         return self.cevap
 

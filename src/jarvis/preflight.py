@@ -69,8 +69,8 @@ def _kontrol_sistem_araclari() -> list[Sonuc]:
         "brightnessctl": ("parlaklık", "pacman -S brightnessctl"),
         "ydotool": ("tuş/fare enjeksiyonu (henüz hiçbir araç kullanmıyor)",
                     "gerekmiyor — atlayabilirsin"),
-        "kdotool": ("pencere_listele ve pencere_kapat araçları",
-                    "cargo install kdotool  (yalnızca bu iki aracı açar)"),
+        "flatpak": ("Flathub'dan program kurma", "pacman -S flatpak"),
+        "pkexec": ("resmi depodan program kurma", "pacman -S polkit"),
         "qdbus6": ("KWin erişimi", "pacman -S qt6-tools"),
     }
 

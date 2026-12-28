@@ -21,7 +21,7 @@ from ..config import load_config
 from ..security.policy import Risk
 from ..security.sanitize import sarmala
 from ._run import KomutYok, calistir
-from .registry import jarvis_tool
+from .registry import Plan, jarvis_tool
 
 log = logging.getLogger("jarvis.tools.shell")
 
@@ -30,14 +30,17 @@ log = logging.getLogger("jarvis.tools.shell")
 _TEHLIKELI_KARAKTERLER = set(";|&`$><\n\r")
 
 _AZAMI_CIKTI = 4000
+# Bundan uzun komut dinleyerek denetlenemez; onayı yalnızca ekrandan verilir.
+_SOZLU_SINIR = 60
 
 
 @jarvis_tool(
     risk=Risk.YUKSEK,
     ornekler=["disk doluluğuna bak", "git durumunu göster"],
+    planli=True,
 )
-async def komut_calistir(komut: str, argumanlar: str = "") -> str:
-    """İzin verilen bir sistem komutunu çalıştırır. Onay ister.
+async def komut_calistir(komut: str, argumanlar: str = "") -> Plan | str:
+    """İzin verilen bir sistem komutunu çalıştırır. Onay ister. Program kuramaz.
 
     Args:
         komut: Çalıştırılacak komutun adı (ör. "ls", "df", "git").
@@ -89,8 +92,17 @@ async def komut_calistir(komut: str, argumanlar: str = "") -> str:
             log.warning("Yasaklı argüman reddedildi: %s", p)
             return f"'{p}' argümanına izin verilmiyor."
 
-    # --- Çalıştır ---------------------------------------------------------
     argv = [ad, *parcalar]
+    satir = shlex.join(argv)
+    return Plan(
+        yap=lambda: _calistir(argv),
+        ozet=f"Komut: {satir}",
+        sozlu=f"{satir} komutu çalıştırılsın mı?" if len(satir) <= _SOZLU_SINIR else "",
+    )
+
+
+async def _calistir(argv: list[str]) -> str:
+    ad = argv[0]
     log.info("Shell komutu çalıştırılıyor: %s", argv)
 
     try:
