@@ -1083,3 +1083,24 @@ terminal ve bölme düğmeleri (sol panelden taşındı). Yolda bir klasöre tı
 yazılmaz, klasör yeni sekmede açılır. Adında denetim karakteri olan klasör de öyle. Dal,
 `git` çalıştırılmadan `HEAD` dosyasından okunur. Terminallerin köşeleri yuvarlak (10 px), çevresinde 2 px boşluk var;
 bölünmüşken etkin olan ince çerçeveyle belli olur.
+
+## K-042 — Kaynak denetimi: sol panelde "Değişiklikler"
+
+Arterm'deki panelin karşılığı: `git.rs` komutları çalıştırır, `kaynak.rs` çizer. Ctrl+Shift+G.
+Etkin terminalin deposunu gösterir: dosya işaretleme, fark, geri alma, commit, gönder, çek,
+uzağı denetleme, geçmiş; alt çubuktaki dal adından dal değiştirme.
+
+- git ayrı iş parçacığında, yalnızca panel açıkken 2 sn'de bir çalışır. İşlemler panelde adı
+  yazan depoda yapılır, o arada terminal değişse bile.
+- Depo güvenilmeyen yerden gelmiş olabilir: fsmonitor, ext-diff ve textconv kapalı. Dosya
+  adları joker ya da bayrak sayılmaz.
+- **Geri alma** satırda onay ister. Yeni dosya silinmez, çöp kutusuna gider (Arterm `git clean`
+  ile kalıcı siliyor); taşınamazsa dosya durur. Hazırlanmış kısma dokunulmaz.
+- **Çek** yalnızca ileri sarar; birleştirme ve çakışma terminalde çözülür. Zorla gönderme yok.
+- Uzakta karşılığı olmayan dal "Dalı yayınla" ile gönderilir.
+- Commit mesajı taslağı deposuna bağlıdır, terminal değişince kaybolmaz.
+- Farkta yalnızca görünen satırlar çizilir.
+- Arterm'de olup burada olmayan: yapay zekâyla commit mesajı (fark dışarıya gönderilir, ayrıca
+  sorulacak), dalların çizgili grafiği, yeni dal açma.
+
+Panel açıkken boşta işlemci %4,5 (kapalıyken %2,5-3).

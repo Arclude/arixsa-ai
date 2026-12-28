@@ -1,8 +1,10 @@
 //! Arixsa masaüstü: solda ajanlar ve terminaller, ortada terminal, sağda Arixsa.
 
 mod altcubuk;
+mod git;
 mod gorunum;
 mod izgara;
+mod kaynak;
 mod kullanim;
 mod kure;
 mod pencere;
@@ -25,6 +27,7 @@ arixsa [seçenekler] [-e KOMUT ARGÜMAN...]
   --bol              açılışta ikinci bir bölme açar
   --asama 0-3        kürenin açılış aşaması
   --sekme N          açılışta N sekme açar
+  --degisiklikler    sol panelde git değişiklikleriyle açılır
   --boyut GxY        pencerenin açılış boyutu";
 
 #[derive(Clone, Default, Debug)]
@@ -35,6 +38,7 @@ pub struct Secenek {
     pub bekle: Option<u64>,
     pub bol: bool,
     pub asama: u8,
+    pub degisiklikler: bool,
     pub sekme: usize,
     pub boyut: Option<(f32, f32)>,
 }
@@ -61,6 +65,7 @@ fn secenekler(mut a: impl Iterator<Item = String>) -> Result<Secenek, String> {
                 let b = b.split_once('x').and_then(|(g, y)| Some((g.parse().ok()?, y.parse().ok()?)));
                 s.boyut = Some(b.ok_or("--boyut 1440x860 gibi olmalı")?);
             }
+            "--degisiklikler" => s.degisiklikler = true,
             "--bol" => s.bol = true,
             _ => return Err(format!("bilinmeyen seçenek: {ad}\n\n{YARDIM}")),
         }
