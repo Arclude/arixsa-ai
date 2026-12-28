@@ -1081,5 +1081,5 @@ Boşta işlemci %2,5-3 (önce %2); kullanım okuyucusunun payı %0,2.
 terminal ve bölme düğmeleri (sol panelden taşındı). Yolda bir klasöre tıklamak boştaki kabukta
 `cd` çalıştırır; yarım yazılmış komut önce silinir. Terminalde program çalışıyorsa ona bir şey
 yazılmaz, klasör yeni sekmede açılır. Adında denetim karakteri olan klasör de öyle. Dal,
-`git` çalıştırılmadan `HEAD` dosyasından okunur. Terminallerin çevresinde 2 px boşluk var;
+`git` çalıştırılmadan `HEAD` dosyasından okunur. Terminallerin köşeleri yuvarlak (10 px), çevresinde 2 px boşluk var;
 bölünmüşken etkin olan ince çerçeveyle belli olur.

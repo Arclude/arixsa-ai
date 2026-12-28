@@ -865,7 +865,8 @@ impl Pencere {
             let cerceve = Border {
                 color: if odakli { tema::SOLUK } else { tema::TEL },
                 width: if bolunmus { 1.0 } else { 0.0 },
-                radius: 0.0.into(),
+                // Izgara köşelere varmaz (`izgara::PAY`), taşan bir şey olmaz.
+                radius: 10.0.into(),
             };
             pane_grid::Content::new(
                 container(uc.map(Mesaj::Uc))
