@@ -11,15 +11,19 @@ set -euo pipefail
 
 KOK="$(cd "$(dirname "$0")/.." && pwd)"
 UYGULAMALAR="$HOME/.local/share/applications"
-SIMGELER="$HOME/.local/share/icons/hicolor/scalable/apps"
+SIMGELER="$HOME/.local/share/icons/hicolor"
 MASAUSTU="$UYGULAMALAR/arixsa.desktop"
-SIMGE="$SIMGELER/arixsa.svg"
 BIRIMLER="$HOME/.config/systemd/user"
 BIRIM="$BIRIMLER/arixsa.service"
 
 # K-048 öncesindeki Qt arayüzünün kalıntıları
 eskiyi_kaldir() {
-  rm -f "$HOME/.local/bin/jarvis-gui" "$UYGULAMALAR/jarvis.desktop" "$SIMGELER/jarvis.svg"
+  rm -f "$HOME/.local/bin/jarvis-gui" "$UYGULAMALAR/jarvis.desktop" "$SIMGELER/scalable/apps/jarvis.svg"
+}
+
+# Eski çizim simge (arixsa.svg) kalırsa tema onu yeni logoya yeğler.
+simgeleri_kaldir() {
+  rm -f "$SIMGELER/scalable/apps/arixsa.svg" "$SIMGELER"/*x*/apps/arixsa.png
 }
 
 yeşil() { printf '\033[32m%s\033[0m\n' "$*"; }
@@ -37,7 +41,8 @@ if [[ "${1:-}" == "--kaldir" ]]; then
   rm -f "$HOME/.local/bin/jarvis" "$HOME/.local/bin/arixsa"
   eskiyi_kaldir
   yeşil "  ✓ komutlar kaldırıldı"
-  rm -f "$MASAUSTU" "$SIMGE"
+  rm -f "$MASAUSTU"
+  simgeleri_kaldir
   update-desktop-database "$UYGULAMALAR" 2>/dev/null || true
   yeşil "  ✓ menü girdisi ve simge kaldırıldı"
   printf '\n'
@@ -108,13 +113,18 @@ esac
 # --------------------------------------------------------------------------- #
 başlık "3/4  Servis ve uygulama menüsü"
 
-mkdir -p "$UYGULAMALAR" "$SIMGELER" "$BIRIMLER"
+mkdir -p "$UYGULAMALAR" "$BIRIMLER"
 eskiyi_kaldir
 # Motoru pencere başlatır; girişte kendiliğinden açılması için `enable` ayrıca verilir.
 install -m 644 "$KOK/scripts/arixsa.service" "$BIRIM"
 systemctl --user daemon-reload
 yeşil "  ✓ $BIRIM"
-cp "$KOK/masaustu/simgeler/arixsa.svg" "$SIMGE"
+simgeleri_kaldir
+for png in "$KOK"/masaustu/simgeler/menu/*.png; do
+  b="$(basename "$png" .png)"
+  install -Dm 644 "$png" "$SIMGELER/${b}x${b}/apps/arixsa.png"
+done
+touch "$SIMGELER"
 
 cat > "$MASAUSTU" <<UNIT
 [Desktop Entry]
@@ -136,7 +146,7 @@ chmod 644 "$MASAUSTU"
 update-desktop-database "$UYGULAMALAR" 2>/dev/null || true
 kbuildsycoca6 --noincremental &>/dev/null || true
 yeşil "  ✓ $MASAUSTU"
-yeşil "  ✓ $SIMGE"
+yeşil "  ✓ simge  → $SIMGELER/*/apps/arixsa.png"
 
 # --------------------------------------------------------------------------- #
 başlık "4/4  Durum"
