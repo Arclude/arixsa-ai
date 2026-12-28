@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::event::Event as UcOlay;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{
-    button, column, container, mouse_area, opaque, operation, pane_grid, row, scrollable, shader,
+    button, column, container, hover, mouse_area, opaque, operation, pane_grid, row, scrollable, shader,
     space, stack, text, text_input, tooltip,
 };
 use iced::{
@@ -32,14 +32,10 @@ use crate::uc::{self, Surec, Uc, UcNo};
 use crate::yazi::YAZILAR;
 
 const SOHBET: &str = "sohbet";
-const SEKMELER: &str = "sekmeler";
 const ARA: &str = "terminalde-ara";
 /// Bütün sol görünümlerde aynı: geçişte alttaki simgeler ve terminal yerinden oynamaz.
 const SOL_EN: f32 = 300.0;
 const SAG_EN: f32 = 320.0;
-/// Sekme satırında "+" düğmesi ve boşluklar.
-const SEKME_PAYI: f32 = 52.0;
-const SEKME_ARA: f32 = 2.0;
 /// Terminalin çevresindeki ve bölmelerin arasındaki boşluk.
 const BOSLUK: f32 = 2.0;
 /// Yan kartların pencere kenarından ve ortadan uzaklığı.
@@ -168,7 +164,6 @@ enum Mesaj {
     Kacis,
     AltKlasorler(PathBuf),
     Git(PathBuf),
-    SekmeTekeri(mouse::ScrollDelta),
     Punto(Option<f32>),
     Giris(String),
     Gonder,
@@ -309,6 +304,7 @@ impl Pencere {
             && let Some((yeni, _)) = s.paneller.split(eksen, s.odak, no)
         {
             s.odak = yeni;
+            esitle(&mut s.paneller);
         }
     }
 
@@ -419,6 +415,7 @@ impl Pencere {
                 if s.odak == p {
                     s.odak = kardes;
                 }
+                esitle(&mut s.paneller);
             }
             None => {
                 self.sekmeler.remove(i);
@@ -456,10 +453,8 @@ impl Pencere {
     }
 
     fn guncelle(&mut self, m: Mesaj) -> Task<Mesaj> {
-        let once = (self.etkin, self.sekmeler.len(), self.orta_en());
         let yer = self.yer();
         let yokla = matches!(m, Mesaj::Yokla);
-        let yerlesti = matches!(m, Mesaj::Genislik(_));
         let mut gorev = self.isle(m);
         let yeni = self.yer();
         if yer != yeni {
@@ -471,16 +466,7 @@ impl Pencere {
         if yokla || yer != yeni {
             self.dal = self.gorunen_dizin().and_then(|d| altcubuk::dal(&d));
         }
-        if !yerlesti && once == (self.etkin, self.sekmeler.len(), self.orta_en()) {
-            return gorev;
-        }
-        // Seçilen sekme satırın ortasına gelir; kenardaysa satır sonunda durur.
-        let enler = self.sekme_enleri();
-        let sol: f32 = enler.iter().take(self.etkin).map(|e| e + SEKME_ARA).sum();
-        let en = enler.get(self.etkin).copied().unwrap_or_default();
-        let x = (sol - (self.orta_en() - SEKME_PAYI - en) / 2.0).max(0.0);
-        let kaydir = operation::scroll_to(SEKMELER, operation::AbsoluteOffset { x, y: 0.0 });
-        Task::batch([gorev, kaydir])
+        gorev
     }
 
     fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
@@ -537,9 +523,9 @@ impl Pencere {
                 return self.sohbetten_cik();
             }
             Mesaj::SekmeKay(n) => {
-                let adet = self.sekmeler.len() as isize;
-                if adet > 0 {
-                    self.etkin = (self.etkin as isize + n).rem_euclid(adet) as usize;
+                let sira = self.sira();
+                if let Some(i) = sira.iter().position(|i| *i == self.etkin) {
+                    self.etkin = sira[(i as isize + n).rem_euclid(sira.len() as isize) as usize];
                 }
             }
             Mesaj::Kisayol(k) => return self.kisayol(k),
@@ -602,6 +588,7 @@ impl Pencere {
                 self.menu = Some(v.into_iter().map(oge).collect());
             }
             Mesaj::DallarGeldi(_, Err(h)) => self.uyari = Some((h, None, Instant::now())),
+            Mesaj::Kaynak(kaynak::Mesaj::Grafik(k, grafik::Mesaj::Kapat)) => self.grafik_kapat(&k),
             Mesaj::Kaynak(kaynak::Mesaj::GrafikAc) => return self.grafik_ac(),
             Mesaj::Kaynak(m) => {
                 if matches!(m, kaynak::Mesaj::DalaGec(..)) {
@@ -647,13 +634,6 @@ impl Pencere {
                 self.menu = None;
                 self.dizine_git(yol);
                 return self.sohbetten_cik();
-            }
-            Mesaj::SekmeTekeri(d) => {
-                let x = match d {
-                    mouse::ScrollDelta::Lines { x, y } => -(x + y) * 60.0,
-                    mouse::ScrollDelta::Pixels { x, y } => -(x + y),
-                };
-                return operation::scroll_by(SEKMELER, operation::AbsoluteOffset { x, y: 0.0 });
             }
             Mesaj::Punto(fark) => {
                 self.punto = fark.map_or(PUNTO, |f| (self.punto + f).clamp(7.0, 32.0));
@@ -732,8 +712,11 @@ impl Pencere {
             Kisayol::Yeni => return self.isle(Mesaj::Yeni),
             Kisayol::Kapat => return self.isle(Mesaj::KapatOdak),
             Kisayol::SekmeKay(n) => return self.isle(Mesaj::SekmeKay(n)),
-            Kisayol::Sekme(i) if i < self.sekmeler.len() => return self.isle(Mesaj::SekmeSec(i)),
-            Kisayol::Sekme(_) => {}
+            Kisayol::Sekme(i) => {
+                if let Some(i) = self.sira().get(i) {
+                    return self.isle(Mesaj::SekmeSec(*i));
+                }
+            }
             Kisayol::YanaBol => return self.isle(Mesaj::Bol(Axis::Vertical)),
             Kisayol::AltaBol => return self.isle(Mesaj::Bol(Axis::Horizontal)),
             Kisayol::Bolme(n) => {
@@ -873,7 +856,7 @@ impl Pencere {
     }
 
     fn sol_var(&self) -> bool {
-        self.kenarlar && self.genislik >= if self.sag_var() { 1000.0 } else { 760.0 }
+        self.kenarlar && self.genislik >= if self.sag_var() { 1000.0 } else { 640.0 }
     }
 
     fn orta_en(&self) -> f32 {
@@ -882,9 +865,26 @@ impl Pencere {
         (self.genislik - sol - sag).max(0.0)
     }
 
-    fn sekme_enleri(&self) -> Vec<f32> {
-        let bolmeler: Vec<_> = self.sekmeler.iter().map(|s| s.uc().map_or(1, |b| b.paneller.len())).collect();
-        sekme_enleri(self.orta_en() - SEKME_PAYI, &bolmeler)
+    /// Sol listenin bölümleri: ajanı olan sekmeler, öteki terminaller, grafikler.
+    fn bolumler(&self) -> [Vec<usize>; 3] {
+        let mut b = [const { Vec::new() }; 3];
+        for (i, s) in self.sekmeler.iter().enumerate() {
+            let ajanli = |s: &Bolmeler| {
+                s.paneller.iter().any(|(_, n)| self.uclar.get(n).is_some_and(|a| a.surec.ajan().is_some()))
+            };
+            let k = match s {
+                Sekme::Uc(s) if ajanli(s) => 0,
+                Sekme::Uc(_) => 1,
+                Sekme::Grafik(_) => 2,
+            };
+            b[k].push(i);
+        }
+        b
+    }
+
+    /// Ctrl+Tab ve Ctrl+1-9 listede görünen sırayı izler.
+    fn sira(&self) -> Vec<usize> {
+        self.bolumler().concat()
     }
 
     fn oturum(&self, a: &Acik) -> Option<&Oturum> {
@@ -906,11 +906,6 @@ impl Pencere {
         tekil_adlar(self.uclar.iter().map(|(no, a)| (*no, self.ham_ad(a))))
     }
 
-    fn hal(&self, a: &Acik) -> Option<Hal> {
-        a.surec.ajan()?;
-        self.oturum(a).map(|o| o.hal)
-    }
-
     fn gorunum(&self) -> Element<'_, Mesaj> {
         let adlar = self.adlar();
         let diger_ajan = self
@@ -929,9 +924,7 @@ impl Pencere {
         if let Some(m) = &self.menu {
             govde = govde.push(menu_kutusu(m));
         }
-        let orta = column![]
-            .push((!self.sade).then(|| self.sekme_cubugu(&adlar)))
-            .push(govde)
+        let orta = column![govde]
             .push(self.uyari.as_ref().map(|(m, _, _)| {
                 container(container(text(m).size(13)).padding([9, 16]).width(Fill).style(|_| tema::kutu()))
                     .padding(iced::Padding { top: 4.0, ..iced::Padding::from(BOSLUK) })
@@ -1005,8 +998,9 @@ impl Pencere {
 
     fn uc_listesi(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
         let odak = self.odak_no();
-        let satir = |no: &UcNo, a: &Acik| {
-            let ad = adlar.get(no).cloned().unwrap_or_default();
+        let satir = |no: UcNo| -> Option<Element<_>> {
+            let a = self.uclar.get(&no)?;
+            let ad = adlar.get(&no).cloned().unwrap_or_default();
             let (hal, alt, token) = match a.surec.ajan() {
                 Some(ajan) => {
                     let o = self.oturum(a);
@@ -1021,19 +1015,38 @@ impl Pencere {
                 None if a.surec.kabukta => (None, a.surec.ad.clone(), None),
                 None => (None, a.dizin(), None),
             };
-            button(liste_satiri(ad, alt, hal, token))
-                .width(Fill)
-                .padding([7, 10])
-                .style({
-                    let secili = odak == Some(*no);
-                    move |_, d| duz_dugme(secili, d)
-                })
-                .on_press(Mesaj::UcSec(*no))
-                .into()
+            let icerik = liste_satiri(ad, alt, hal, token);
+            Some(kapanir_satir(icerik, odak == Some(no), Mesaj::UcSec(no), Mesaj::Kapat(Kapat::Uc(no))))
         };
-        let (ajanlar, digerleri): (Vec<_>, Vec<_>) =
-            self.uclar.iter().partition(|(_, a)| a.surec.ajan().is_some());
-        let ajan_yok = ajanlar.is_empty();
+        // Yan yana duran terminaller listede de tek kutudadır.
+        let sekme = |i: usize| -> Option<Element<_>> {
+            let b = match &self.sekmeler[i] {
+                Sekme::Uc(b) => b,
+                Sekme::Grafik(k) => {
+                    let ad = sigdir(&grafik_adi(k), SOL_EN - 90.0, 14.0);
+                    let icerik = row![
+                        renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK),
+                        text(ad).size(14).wrapping(text::Wrapping::None)
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                    let (sec, kapat) = (Mesaj::SekmeSec(i), Mesaj::GrafikKapat(k.clone()));
+                    return Some(kapanir_satir(icerik.into(), i == self.etkin, sec, kapat));
+                }
+            };
+            let mut v = Vec::new();
+            sirala(b.paneller.layout(), &mut v);
+            let satirlar = column(v.iter().filter_map(|p| satir(*b.paneller.get(*p)?))).spacing(2);
+            if v.len() == 1 {
+                return Some(satirlar.into());
+            }
+            let renk = if i == self.etkin { tema::TEL_PARLAK } else { tema::TEL };
+            let kutu = container(satirlar).padding(3).style(move |_| {
+                container::Style::default().border(border::rounded(13).color(renk).width(1))
+            });
+            Some(kutu.into())
+        };
+        let [ajanlar, terminaller, grafikler] = self.bolumler();
         let baska: Vec<Element<_>> = self
             .kullanim
             .oturumlar
@@ -1049,7 +1062,7 @@ impl Pencere {
             .collect();
 
         let mut liste = column![bolum("Ajanlar")].spacing(2);
-        if ajan_yok {
+        if ajanlar.is_empty() {
             liste = liste.push(
                 container(
                     text("Bir terminalde claude veya arterm çalıştırın.")
@@ -1059,10 +1072,20 @@ impl Pencere {
                 .padding([4, 10]),
             );
         }
-        liste = liste.extend(ajanlar.into_iter().map(|(n, a)| satir(n, a)));
-        if !digerleri.is_empty() {
-            liste = liste.push(space().height(14)).push(bolum("Terminaller"));
-            liste = liste.extend(digerleri.into_iter().map(|(n, a)| satir(n, a)));
+        liste = liste
+            .extend(ajanlar.into_iter().filter_map(sekme))
+            .push(space().height(14))
+            .push(
+                row![
+                    container(bolum("Terminaller")).width(Fill),
+                    simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+T", Mesaj::Yeni),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .extend(terminaller.into_iter().filter_map(sekme));
+        if !grafikler.is_empty() {
+            liste = liste.push(space().height(14)).push(bolum("Grafikler"));
+            liste = liste.extend(grafikler.into_iter().filter_map(sekme));
         }
         if !baska.is_empty() {
             liste = liste.push(space().height(14)).push(bolum("Başka pencerede")).extend(baska);
@@ -1168,64 +1191,6 @@ impl Pencere {
             );
         }
         r.into()
-    }
-
-    /// Terminalin çevresinde boşluk var, sekme de kendi başına bir kutudur. Bölünmüş sekme her
-    /// bölmenin adını taşır; bölmelerin ayrıca başlığı yoktur.
-    fn sekme_cubugu(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
-        let enler = self.sekme_enleri();
-        let sekmeler = self.sekmeler.iter().zip(enler).enumerate().map(|(i, (s, en))| {
-            let secili = i == self.etkin;
-            let s = match s {
-                Sekme::Uc(b) => b,
-                Sekme::Grafik(k) => {
-                    let parca = sekme_parcasi(
-                        Some(renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK)),
-                        sigdir(&grafik_adi(k), en - 76.0, 13.0),
-                        secili,
-                        Mesaj::SekmeSec(i),
-                    );
-                    return sekme_kutusu(row![parca], en, secili, Mesaj::GrafikKapat(k.clone()));
-                }
-            };
-            let odak = s.paneller.get(s.odak).copied().unwrap_or_default();
-            let bolunmus = s.paneller.len() > 1;
-            let mut nolar: Vec<_> = s.paneller.iter().map(|(_, n)| *n).collect();
-            nolar.sort_unstable();
-            let mut r = row![].align_y(Alignment::Center);
-            for (k, no) in nolar.into_iter().enumerate() {
-                if k > 0 {
-                    r = r.push(container(space()).width(1).height(14).style(|_| tema::TEL_PARLAK.into()));
-                }
-                let parlak = secili && no == odak;
-                let hal = self.uclar.get(&no).and_then(|a| self.hal(a));
-                let ad = adlar.get(&no).map_or("", String::as_str);
-                let yer = (en - 34.0) / s.paneller.len() as f32 - 18.0;
-                let ad = sigdir(ad, if hal.is_some() { yer - 15.0 } else { yer }, 13.0);
-                let m = if bolunmus { Mesaj::UcSec(no) } else { Mesaj::SekmeSec(i) };
-                r = r.push(sekme_parcasi(hal.map(nokta), ad, parlak, m));
-            }
-            sekme_kutusu(r, en, secili, Mesaj::Kapat(Kapat::Uc(odak)))
-        });
-        let satir = mouse_area(row(sekmeler).spacing(SEKME_ARA)).on_scroll(Mesaj::SekmeTekeri);
-        container(
-            row![
-                container(
-                    scrollable(satir)
-                        .id(SEKMELER)
-                        .direction(scrollable::Direction::Horizontal(
-                            scrollable::Scrollbar::new().width(0).scroller_width(0)
-                        ))
-                )
-                .max_width((self.orta_en() - SEKME_PAYI).max(0.0)),
-                simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+T", Mesaj::Yeni),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        )
-        .padding(iced::Padding { top: 2.0, right: 6.0, bottom: 6.0, left: 4.0 })
-        .width(Fill)
-        .into()
     }
 
     fn paneller(&self) -> Element<'_, Mesaj> {
@@ -1471,7 +1436,7 @@ fn liste_satiri<'a>(
     let tek = |s: String, punto: u32| text(s).size(punto).wrapping(text::Wrapping::None);
     let renk = hal.filter(|h| *h != Hal::Bos).map_or(tema::SOLUK, serit::hal_rengi);
     let yer = SOL_EN
-        - 48.0
+        - 54.0
         - if hal.is_some() { 16.0 } else { 0.0 }
         - if token.is_some() { 50.0 } else { 0.0 };
     let ad = sigdir(&ad, yer, 14.0);
@@ -1506,62 +1471,54 @@ fn grafik_adi(kok: &Path) -> String {
     format!("{} grafiği", dizin_adi(kok))
 }
 
-/// Sekmedeki bir ad; bölünmüş sekmede birkaç tane yan yana durur.
-fn sekme_parcasi<'a>(
-    isaret: Option<Element<'a, Mesaj>>,
-    ad: String,
-    parlak: bool,
-    m: Mesaj,
-) -> Element<'a, Mesaj> {
-    button(
-        row![]
-            .push(isaret)
-            .push(container(text(ad).size(13).wrapping(text::Wrapping::None)).width(Fill).clip(true))
-            .spacing(7)
-            .align_y(Alignment::Center),
-    )
-    .width(Fill)
-    .padding(iced::Padding { top: 7.0, right: 6.0, bottom: 7.0, left: 15.0 })
-    .style(move |_, d| yazi_dugmesi(parlak, d))
-    .on_press(m)
-    .into()
-}
-
-fn sekme_kutusu<'a>(
-    icerik: iced::widget::Row<'a, Mesaj>,
-    en: f32,
+/// Kapatma düğmesi satırın üstüne gelince görünür.
+fn kapanir_satir<'a>(
+    icerik: Element<'a, Mesaj>,
     secili: bool,
+    sec: Mesaj,
     kapat: Mesaj,
 ) -> Element<'a, Mesaj> {
+    let satir = button(icerik)
+        .width(Fill)
+        .padding([7, 10])
+        .style(move |_, d| duz_dugme(secili, d))
+        .on_press(sec);
+    // Altında kalan token sayısı görünmesin diye zemini doludur.
     let kapat = button(simge(Simge::Kapat, 14.0))
         .padding(6)
-        .style(|_, d| duz_dugme(false, d))
-        .on_press(kapat);
-    container(icerik.push(kapat).push(space().width(6)).align_y(Alignment::Center))
-        .width(en)
-        .clip(true)
-        .style(move |_| container::Style {
-            background: secili.then_some(tema::KADEME_UST.into()),
-            border: border::rounded(tema::HAP)
-                .color(if secili { tema::TEL_PARLAK } else { iced::Color::TRANSPARENT })
-                .width(1),
-            ..container::Style::default()
+        .style(|_, d| button::Style {
+            background: Some(if d == button::Status::Hovered { tema::TEL_PARLAK } else { tema::KADEME_UST }.into()),
+            ..duz_dugme(false, d)
         })
-        .into()
+        .on_press(kapat);
+    hover(satir, container(kapat).align_right(Fill).center_y(Fill).padding([0, 8]))
 }
 
-/// Sığarsa rahat, sığmazsa eşit oranda daralmış sekmeler; en azın altına inmez, satır kayar.
-fn sekme_enleri(yer: f32, bolmeler: &[usize]) -> Vec<f32> {
-    let en = |b: usize, ilk: f32, ek: f32| ilk + ek * b.saturating_sub(1) as f32;
-    let toplam = |ilk, ek| -> f32 {
-        bolmeler.iter().map(|b| en(*b, ilk, ek) + SEKME_ARA).sum()
-    };
-    let (rahat, dar) = (toplam(210.0, 140.0), toplam(110.0, 80.0));
-    let oran = if rahat > dar { ((yer - dar) / (rahat - dar)).clamp(0.0, 1.0) } else { 0.0 };
-    bolmeler
-        .iter()
-        .map(|b| en(*b, 110.0, 80.0) + oran * (en(*b, 210.0, 140.0) - en(*b, 110.0, 80.0)))
-        .collect()
+/// Yan yana (ya da alt alta) duran bölmelere eşit yer verir. Ters yönde bölünmüş bir parça,
+/// içindeki en kalabalık sıra kadar yer sayılır.
+fn esitle(p: &mut pane_grid::State<UcNo>) {
+    fn say(n: &pane_grid::Node, eksen: pane_grid::Axis) -> usize {
+        match n {
+            pane_grid::Node::Pane(_) => 1,
+            pane_grid::Node::Split { axis, a, b, .. } => {
+                let (a, b) = (say(a, eksen), say(b, eksen));
+                if *axis == eksen { a + b } else { a.max(b) }
+            }
+        }
+    }
+    fn gez(n: &pane_grid::Node, v: &mut Vec<(pane_grid::Split, f32)>) {
+        if let pane_grid::Node::Split { id, axis, a, b, .. } = n {
+            let (ilk, son) = (say(a, *axis) as f32, say(b, *axis) as f32);
+            v.push((*id, ilk / (ilk + son)));
+            gez(a, v);
+            gez(b, v);
+        }
+    }
+    let mut v = Vec::new();
+    gez(p.layout(), &mut v);
+    for (id, oran) in v {
+        p.resize(id, oran);
+    }
 }
 
 /// Aynı ad ikinci kez geçerse "jarvis 2" olur.
@@ -1591,15 +1548,6 @@ pub fn ince_kaydirma(d: scrollable::Status) -> scrollable::Style {
         horizontal_rail: ray,
         gap: None,
         ..scrollable::default(&Theme::Dark, d)
-    }
-}
-
-/// Sekmedeki ad: zemini sekmenin kendisi verir.
-fn yazi_dugmesi(parlak: bool, d: button::Status) -> button::Style {
-    let ustunde = matches!(d, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        text_color: if parlak || ustunde { tema::METIN } else { tema::SOLUK_ACIK },
-        ..Default::default()
     }
 }
 
@@ -1706,13 +1654,32 @@ mod testler {
     }
 
     #[test]
-    fn sekmeler_sigana_kadar_daralir() {
-        let t = |v: &[f32]| v.iter().map(|e| e + SEKME_ARA).sum::<f32>();
-        assert_eq!(sekme_enleri(900.0, &[1, 1]), [210.0, 210.0]);
-        let v = sekme_enleri(900.0, &[1, 2, 1, 1, 1]);
-        assert!((t(&v) - 900.0).abs() < 0.1 && v[1] > v[0], "{v:?}");
-        assert_eq!(sekme_enleri(300.0, &[1; 12]), [110.0; 12]);
-        assert!(sekme_enleri(300.0, &[]).is_empty());
+    fn bolmeler_esit_yer_alir() {
+        use pane_grid::Axis::{Horizontal, Vertical};
+        let enler = |p: &pane_grid::State<UcNo>| {
+            let mut v: Vec<_> = p
+                .layout()
+                .pane_regions(0.0, 0.0, iced::Size::new(1200.0, 600.0))
+                .into_iter()
+                .map(|(k, r)| (*p.get(k).unwrap(), r.width.round(), r.height.round()))
+                .collect();
+            v.sort_by_key(|k| k.0);
+            v
+        };
+        let (mut p, bir) = pane_grid::State::new(1);
+        let (iki, _) = p.split(Vertical, bir, 2).unwrap();
+        let (uc, _) = p.split(Vertical, iki, 3).unwrap();
+        p.split(Vertical, bir, 4).unwrap();
+        esitle(&mut p);
+        assert_eq!(enler(&p), [1, 2, 3, 4].map(|n| (n, 300.0, 600.0)));
+        // Alta bölünen sütun tek sütun sayılır, kapanınca yer yeniden paylaşılır.
+        p.split(Horizontal, uc, 5).unwrap();
+        p.close(iki);
+        esitle(&mut p);
+        assert_eq!(
+            enler(&p),
+            [(1, 400.0, 600.0), (3, 400.0, 300.0), (4, 400.0, 600.0), (5, 400.0, 300.0)]
+        );
     }
 
     #[test]

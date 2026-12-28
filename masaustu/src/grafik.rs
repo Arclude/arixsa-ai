@@ -18,7 +18,7 @@ use crate::git::{self, Commit, CommitDosyasi, Durum};
 use crate::kaynak::{arkada, cizgi, gorunen, harf_rengi, not};
 use crate::kullanim::{simdi, yerel};
 use crate::pencere::{duz_dugme, ince_kaydirma, kisalt, sigdir};
-use crate::simge::{Simge, dosya_simgesi, renkli};
+use crate::simge::{Simge, dosya_simgesi, renkli, simge};
 use crate::tema::{self, MONO};
 
 pub const ARAMA: &str = "commit-arama";
@@ -181,6 +181,7 @@ pub enum Mesaj {
     Kopyala(String),
     Tarayici(String),
     Yinele,
+    Kapat,
 }
 
 /// Biri değişince liste yeniden okunur: bulunulan commit, dal, uzaktaki durum.
@@ -336,8 +337,8 @@ impl Grafik {
                 std::thread::spawn(move || std::process::Command::new("xdg-open").arg(adres).status());
             }
             Mesaj::Yinele => return self.oku(0, SAYFA),
-            // Bunu panel karşılar.
-            Mesaj::DosyaAc(..) => {}
+            // Bunları panel ve pencere karşılar.
+            Mesaj::DosyaAc(..) | Mesaj::Kapat => {}
         }
         Task::none()
     }
@@ -401,6 +402,7 @@ impl Grafik {
                 .width(Fill)
                 .clip(true),
             arama,
+            button(simge(Simge::Kapat, 16.0)).padding(6).style(|_, d| duz_dugme(false, d)).on_press(Mesaj::Kapat),
         ]
         .spacing(10)
         .align_y(Alignment::Center);

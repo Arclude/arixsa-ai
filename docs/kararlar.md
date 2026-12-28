@@ -1069,11 +1069,11 @@ Derleme: `cd masaustu && cargo build --release`, çalıştırma: `target/release
   veriyi `~/.local/state/arixsa/limit/` altına yazar, sonra aynısını eski komuta iletir.
   Kurulum: betik `~/.local/bin/`e, `~/.claude/settings.json` → `statusLine.command` başına.
   Geri alma: komutun başındaki `arixsa-durum` silinir.
-- **Sekmeler:** ad, konuşmanın adı ya da klasör; aynısı varsa numaralı. Sığana kadar daralır,
+- **Sekmeler** (satırı K-047 ile kalktı): ad, konuşmanın adı ya da klasör; aynısı varsa numaralı. Sığana kadar daralır,
   sonra kayar. Bölmelerin başlık satırı yok, adları sekmede; başlıktan sürükleme de kalktı.
 - **Renk (K-034'e ek):** yeşil çalışıyor, kehribar sizi bekliyor / limit %75, kırmızı limit %90.
   Nokta biçimi de değişir, renk tek işaret değildir.
-- Dar pencerede önce sağ (<1000 px), sonra sol panel (<760 px) gizlenir.
+- Dar pencerede önce sağ (<1000 px), sonra sol panel (<640 px, K-047) gizlenir.
 
 Boşta işlemci %2,5-3 (önce %2); kullanım okuyucusunun payı %0,2.
 
@@ -1171,3 +1171,16 @@ Unix soketi) ana sürece gelir ve aynı onay kapısından geçer. `model` + `bas
 - `ANTHROPIC_BASE_URL` artık api.anthropic.com ise yedek modelin adresini ezmez: Claude Code terminalinden
   başlatılınca Gemini anahtarı Anthropic'e gidiyordu.
 - Abonelik girişi kişisel kullanım içindir; Arixsa dağıtılırsa API anahtarına geçilmeli.
+
+## K-047 — Sekme satırı yok, terminaller sol listeden yönetilir; bölmeler eşit
+
+Üstteki sekmeler ile sol liste aynı terminalleri iki kez gösteriyordu. Satır kalktı; sekme kavramı ve
+kısayolları (K-045) sürer.
+
+- Bölünmüş sekmenin terminalleri listede tek çerçevededir. Ajanı olan sekme "Ajanlar" altındadır,
+  yanındaki kabuk da onunla durur. Commit grafikleri "Grafikler" bölümündedir, başlığında da × vardır.
+- × satırın üstüne gelince görünür; yeni terminal düğmesi "Terminaller" başlığının yanındadır.
+- Ctrl+Tab ve Ctrl+1-9 listede görünen sırayı izler: ajanlar, terminaller, grafikler.
+- Bölünce ve bir bölme kapanınca aynı yöndeki bölmeler eşit yer alır (`esitle`). Elle verilen boyut bir
+  sonraki bölmeye ya da kapatmaya kadar kalır.
+- Sol panel 760 yerine 640 px'e kadar açık kalır, çünkü artık terminallere fareyle oradan geçilir.
