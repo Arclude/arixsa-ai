@@ -22,6 +22,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .logging_setup import sozler
+
 log = logging.getLogger("jarvis.reminders")
 
 DEPO_YOLU = Path.home() / ".local" / "share" / "jarvis" / "hatirlaticilar.json"
@@ -98,7 +100,7 @@ class HatirlaticiDeposu:
         kayitlar = self._oku()
         kayitlar.append(h)
         self._yaz(kayitlar)
-        log.info("Hatırlatıcı kuruldu: %s → %r", h.ne_zaman, h.mesaj)
+        log.info("Hatırlatıcı kuruldu: %s → %r", h.ne_zaman, sozler(h.mesaj))
         return h
 
     def bekleyenler(self) -> list[Hatirlatici]:
@@ -198,7 +200,7 @@ class HatirlaticiServisi:
             if simdi - h.zaman > _KACIRILMIS_AZAMI
         ]
         for h in cok_eski:
-            log.info("Çok eski hatırlatıcı sessizce kapatıldı: %r", h.mesaj)
+            log.info("Çok eski hatırlatıcı sessizce kapatıldı: %r", sozler(h.mesaj))
             self._depo.bildirildi_isaretle(h.kimlik)
 
         if not kacirilmis:
@@ -209,7 +211,7 @@ class HatirlaticiServisi:
 
     async def _bildir(self, h: Hatirlatici, kacirilmis_mi: bool = False) -> None:
         onek = "Kaçırdığın bir hatırlatma vardı" if kacirilmis_mi else "Hatırlatma"
-        log.info("Hatırlatıcı tetiklendi: %r", h.mesaj)
+        log.info("Hatırlatıcı tetiklendi: %r", sozler(h.mesaj))
 
         # Görsel bildirim önce — TTS başarısız olsa da kullanıcı görsün.
         await masaustu_bildirimi(f"ARIXSA · {onek}", h.mesaj, aciliyet="critical")

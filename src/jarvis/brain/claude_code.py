@@ -250,6 +250,11 @@ class ClaudeCodeBrain:
     def gecmis(self) -> list[dict]:
         return list(self._gecmis)
 
+    def gecmisi_yukle(self, gecmis: list[dict]) -> None:
+        """Yeni açılan beyin sohbeti öncekinden devralır; süreç ilk mesajla öğrenir."""
+        self._gecmis = list(gecmis)
+        self._gorulen = 0
+
     def gecmisi_temizle(self) -> None:
         self._gecmis.clear()
         self._oldur()

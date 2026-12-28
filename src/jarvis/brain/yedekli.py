@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..logging_setup import sozler
 from .agent import BrainError
 from .claude_code import ClaudeCodeBrain, ClaudeCodeHatasi
 
@@ -62,7 +63,7 @@ class DerinDusun:
         )
 
     async def _calistir(self, gorev: str) -> None:
-        log.info("Derin iş başladı: %.120s", gorev)
+        log.info("Derin iş başladı: %.120s", sozler(gorev))
         t0 = time.perf_counter()
         beyin = None
         try:
@@ -145,6 +146,13 @@ class YedekliBrain:
             await self._yedek.onden_baglan()
         else:
             await self._ana.onden_baglan()
+
+    @property
+    def gecmis(self) -> list[dict]:
+        return self._ana.gecmis
+
+    def gecmisi_yukle(self, gecmis: list[dict]) -> None:
+        self._ana.gecmisi_yukle(gecmis)
 
     def disaridan_ekle(self, kullanici: str, cevap: str) -> None:
         self._ana.disaridan_ekle(kullanici, cevap)

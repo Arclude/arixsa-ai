@@ -64,6 +64,13 @@ def setup_logging(level: str = "INFO", log_dir: Path | None = None, timings: boo
         logging.getLogger(isim).setLevel(logging.WARNING)
 
 
+def sozler(metin: str) -> str:
+    """Günlüğe yazılacak konuşma; `[log] konusmalar` kapalıysa yerine uzunluğu."""
+    from .config import load_config
+
+    return metin if load_config().log.konusmalar else f"<{len(metin)} harf, metin yazılmadı>"
+
+
 @contextmanager
 def stage(name: str, logger: logging.Logger | None = None) -> Iterator[dict]:
     """Bir aşamanın süresini ölçer.

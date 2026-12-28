@@ -1,7 +1,8 @@
 """Yapılandırma yükleme ve doğrulama.
 
-İki kaynak:
+Üç kaynak:
   - config/jarvis.toml + config/allowlist.toml  → davranış ayarları (repoda)
+  - ~/.config/jarvis/ayarlar.json              → penceredeki seçimler, TOML'u ezer (K-053)
   - ~/.config/jarvis/secrets.env               → API anahtarları (repoda DEĞİL)
 """
 
@@ -14,6 +15,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from . import ayarlar
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
@@ -385,6 +388,8 @@ class LogCfg(BaseModel):
     level: str = "INFO"
     dir: str = "~/.local/state/jarvis"
     timings: bool = True
+    # Kapalıyken söylenenler ve cevaplar yerine yalnızca uzunlukları yazılır.
+    konusmalar: bool = True
 
     @property
     def path(self) -> Path:
@@ -520,4 +525,5 @@ def load_config() -> Config:
     yabanci = cfg.brain.provider != "anthropic" and "anthropic.com" in env_base
     if env_base and not yabanci:
         cfg.brain = BrainCfg(**{**cfg.brain.model_dump(), "base_url": env_base})
+    ayarlar.uygula(cfg)
     return cfg

@@ -33,6 +33,7 @@ pub enum Kisayol {
     Sade,
     /// Terminal odaktayken kabuğundur: satırın kalanını siler.
     Liste,
+    Ayarlar,
 }
 
 impl Kisayol {
@@ -71,6 +72,7 @@ pub fn bul(yalin: &Key, tus: &Key, fiziksel: Physical, m: Modifiers) -> Option<K
         Key::Character("]") => return Some(Bolme(1)),
         Key::Character("+" | "=") => return Some(Yazi(Some(1.0))),
         Key::Character("-" | "_") => return Some(Yazi(Some(-1.0))),
+        Key::Character(",") if !shift => return Some(Ayarlar),
         Key::Character("0") if !shift => return Some(Yazi(None)),
         Key::Character(s) if ayni && !shift => {
             if let Ok(n @ 1..=9) = s.parse::<usize>() {
@@ -140,6 +142,7 @@ pub const LISTE: [&[Bolum]; 2] = [
                 ("Ctrl Space", "Bas-konuş (terminal dışında)"),
                 ("Ctrl Shift Z", "Sade görünüm"),
                 ("Ctrl + - 0", "Yazı boyutu"),
+                ("Ctrl ,", "Ayarlar"),
                 ("Ctrl K", "Bu liste (terminal dışında)"),
             ],
         ),
@@ -171,6 +174,7 @@ mod testler {
         assert_eq!(k("d", "d", Code::KeyD, c), Some(Kisayol::YanaBol));
         assert_eq!(k("d", "D", Code::KeyD, cs), Some(Kisayol::AltaBol));
         assert_eq!(k("3", "3", Code::Digit3, c), Some(Kisayol::Sekme(2)));
+        assert_eq!(k(",", ",", Code::Comma, c), Some(Kisayol::Ayarlar));
         assert_eq!(k("0", "0", Code::Digit0, c), Some(Kisayol::Yazi(None)));
         // Kabuğa kalanlar: Ctrl+R geçmiş araması, Ctrl+C, Alt'lı birleşimler.
         assert_eq!(k("r", "r", Code::KeyR, c), None);
@@ -188,6 +192,7 @@ mod testler {
         assert_eq!(k("8", "[", Code::Digit8, c), Some(Kisayol::Bolme(-1)));
         assert_eq!(k("ğ", "ğ", Code::BracketLeft, c), Some(Kisayol::Bolme(-1)));
         assert_eq!(k("]", "]", Code::BracketRight, c), Some(Kisayol::Bolme(1)));
+        assert_eq!(k(",", ",", Code::Backslash, c), Some(Kisayol::Ayarlar));
         assert_eq!(k("4", "+", Code::Digit4, c | Modifiers::SHIFT), Some(Kisayol::Yazi(Some(1.0))));
     }
 }

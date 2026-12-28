@@ -2,6 +2,7 @@
 
 mod altcubuk;
 mod arkaplan;
+mod ayarlar;
 mod git;
 mod gorunum;
 mod grafik;

@@ -18,6 +18,7 @@ use iced::{
 
 use crate::Secenek;
 use crate::arkaplan::arkaplan;
+use crate::ayarlar::{self, MotorHali, PUNTO, Tercih};
 use crate::altcubuk::{self, Parca};
 use crate::gorunum::{Gorunum, UcMesaj};
 use crate::{git, grafik};
@@ -41,7 +42,6 @@ const SAG_EN: f32 = 320.0;
 const BOSLUK: f32 = 2.0;
 /// Yan kartların pencere kenarından ve ortadan uzaklığı.
 const KENAR: f32 = 8.0;
-const PUNTO: f32 = 13.5;
 /// Motorun soketini açması beklenen en uzun süre.
 const MOTOR_SURE: Duration = Duration::from_secs(12);
 
@@ -154,6 +154,10 @@ struct Pencere {
     /// Üst şerit, sekmeler ve alt çubuk gizli.
     sade: bool,
     kisayollar: bool,
+    ayarlar: bool,
+    motor_ayarlari: Vec<motor::Ayar>,
+    /// Motor oturumla birlikte başlıyor mu; henüz bilinmiyorsa `None`.
+    acilista: Option<bool>,
     /// Terminalde aranan ve bulunup bulunmadığı.
     ara: Option<(String, bool)>,
     /// Klavye arama kutusunda.
@@ -194,6 +198,7 @@ enum Mesaj {
     UcSec(UcNo),
     Kisayol(Kisayol),
     Kisayollar(bool),
+    Ayar(ayarlar::Mesaj),
     Ara(String),
     AraGit(i8),
     AramaEnter(bool),
@@ -278,7 +283,7 @@ impl Pencere {
             sekmeler: Vec::new(),
             etkin: 0,
             sonraki: 1,
-            punto: PUNTO,
+            punto: Tercih::oku().punto,
             sohbette: false,
             giris: String::new(),
             sohbet: Vec::new(),
@@ -291,6 +296,9 @@ impl Pencere {
             sag_acik: true,
             sade: false,
             kisayollar: false,
+            ayarlar: false,
+            motor_ayarlari: Vec::new(),
+            acilista: None,
             ara: None,
             aramada: false,
             genislik: secenek.boyut.map_or(1440.0, |b| b.0),
@@ -591,6 +599,7 @@ impl Pencere {
             }
             Mesaj::Kisayol(k) => return self.kisayol(k),
             Mesaj::Kisayollar(a) => self.kisayollar = a,
+            Mesaj::Ayar(m) => return self.ayar(m),
             Mesaj::Ara(s) => {
                 let bulundu = self.terminalde_ara(&s, 0);
                 self.ara = Some((s, bulundu));
@@ -683,7 +692,7 @@ impl Pencere {
             Mesaj::CommitOdagi(o) => self.mesajda = o,
             // Terminal odaktayken Esc'i terminal alır; buraya yalnızca o boştayken gelir.
             Mesaj::Kacis => {
-                if std::mem::take(&mut self.kisayollar) {
+                if std::mem::take(&mut self.kisayollar) || std::mem::take(&mut self.ayarlar) {
                     return Task::none();
                 }
                 if self.menu.take().is_none() {
@@ -697,7 +706,8 @@ impl Pencere {
                 return self.sohbetten_cik();
             }
             Mesaj::Punto(fark) => {
-                self.punto = fark.map_or(PUNTO, |f| (self.punto + f).clamp(7.0, 32.0));
+                self.punto = ayarlar::punto_sinirla(fark.map_or(PUNTO, |f| self.punto + f));
+                Tercih { punto: self.punto }.yaz();
             }
             Mesaj::Giris(s) => self.giris = s,
             Mesaj::Gonder => {
@@ -754,7 +764,8 @@ impl Pencere {
 
     fn motor_haberi(&mut self, h: Haber) {
         match h {
-            Haber::Durum { asama, dinleme, hazir, sesli, eksik, gecmis } => {
+            Haber::Durum { asama, dinleme, hazir, sesli, eksik, gecmis, ayarlar } => {
+                self.motor_ayarlari = ayarlar;
                 self.motor_son = None;
                 self.asama = asama.into();
                 self.dinleme = dinleme;
@@ -779,6 +790,7 @@ impl Pencere {
             }
             Haber::Asama { asama } => (self.asama, self.seviye) = (asama.into(), 0.0),
             Haber::Seviye { seviye } => self.seviye = seviye,
+            Haber::Ayarlar { ayarlar } => self.motor_ayarlari = ayarlar,
             Haber::Dinleme { acik } => self.dinleme = acik,
             h => {
                 self.sohbet.extend(Satir::yeni(h));
@@ -796,7 +808,7 @@ impl Pencere {
     /// Klavye terminalde: önünde ya da yanında yazılan başka bir şey yok.
     fn uc_odakli(&self) -> bool {
         self.odak_no().is_some()
-            && !(self.sohbette || self.mesajda || self.aramada || self.kisayollar)
+            && !(self.sohbette || self.mesajda || self.aramada || self.kisayollar || self.ayarlar)
             && self.menu.is_none()
             && !self.kaynak.ekran_acik()
     }
@@ -864,7 +876,7 @@ impl Pencere {
                     return self.sohbetten_cik();
                 }
                 let gorev = self.sohbetten_cik();
-                (self.sag_acik, self.sohbette, self.kisayollar) = (true, true, false);
+                (self.sag_acik, self.sohbette, self.kisayollar, self.ayarlar) = (true, true, false, false);
                 return gorev.chain(operation::focus(SOHBET));
             }
             Kisayol::Konus => motor::konus(),
@@ -883,9 +895,40 @@ impl Pencere {
             Kisayol::Ara => {}
             Kisayol::Yazi(f) => return self.isle(Mesaj::Punto(f)),
             Kisayol::Sade => self.sade = !self.sade,
-            Kisayol::Liste => self.kisayollar = !self.kisayollar,
+            Kisayol::Liste => (self.kisayollar, self.ayarlar) = (!self.kisayollar, false),
+            Kisayol::Ayarlar if self.ayarlar => self.ayarlar = false,
+            Kisayol::Ayarlar => return self.ayar(ayarlar::Mesaj::Ac),
         }
         Task::none()
+    }
+
+    fn ayar(&mut self, m: ayarlar::Mesaj) -> Task<Mesaj> {
+        let geldi = |a| Mesaj::Ayar(ayarlar::Mesaj::AcilistaGeldi(a));
+        match m {
+            ayarlar::Mesaj::Ac => {
+                (self.ayarlar, self.kisayollar, self.menu) = (true, false, None);
+                return Task::batch([self.sohbetten_cik(), kaynak::arkada(motor::acilista, geldi)]);
+            }
+            ayarlar::Mesaj::Kapat => self.ayarlar = false,
+            // Yeni değer motorun cevabıyla görünür: kaydedilemezse eskisi kalır.
+            ayarlar::Mesaj::Motor(ad, deger) => motor::ayarla(&ad, &deger),
+            ayarlar::Mesaj::MotorBaslat => return self.isle(Mesaj::MotorBaslat),
+            ayarlar::Mesaj::Punto(f) => return self.isle(Mesaj::Punto(f)),
+            ayarlar::Mesaj::Acilista(a) => {
+                return kaynak::arkada(move || motor::acilista_ayarla(a), geldi);
+            }
+            ayarlar::Mesaj::AcilistaGeldi(a) => self.acilista = a,
+        }
+        Task::none()
+    }
+
+    fn ayarlar_kutusu(&self) -> Element<'_, Mesaj> {
+        let hal = match self.motor {
+            Motor::Kapali => MotorHali::Kapali,
+            Motor::Aciliyor => MotorHali::Aciliyor,
+            Motor::Acik { .. } => MotorHali::Acik,
+        };
+        ayarlar::kutu(&self.motor_ayarlari, hal, self.punto, self.acilista).map(Mesaj::Ayar)
     }
 
     /// Klavyeyi terminale geri verir.
@@ -1061,7 +1104,10 @@ impl Pencere {
             )
             .push((!self.sade).then(|| self.alt_cubuk()))
             .padding(if self.sade { [BOSLUK + 2.0, 0.0] } else { [0.0, 0.0] });
-        stack![arkaplan(), icerik].push(self.kisayollar.then(kisayol_listesi)).into()
+        stack![arkaplan(), icerik]
+            .push(self.kisayollar.then(kisayol_listesi))
+            .push(self.ayarlar.then(|| self.ayarlar_kutusu()))
+            .into()
     }
 
     fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
@@ -1223,6 +1269,7 @@ impl Pencere {
             simge_dugmesi(Simge::YanaBol, "Yana böl", "Ctrl+D", Mesaj::Bol(Axis::Vertical)),
             simge_dugmesi(Simge::AltaBol, "Alta böl", "Ctrl+Shift+D", Mesaj::Bol(Axis::Horizontal)),
             simge_dugmesi(Simge::Klavye, "Kısayollar", "", Mesaj::Kisayollar(true)),
+            simge_dugmesi(Simge::Ayar, "Ayarlar", "Ctrl+,", Mesaj::Ayar(ayarlar::Mesaj::Ac)),
             space::horizontal(),
         ]
         .spacing(4)

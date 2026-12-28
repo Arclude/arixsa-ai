@@ -28,6 +28,14 @@ class SahteJarvis:
     def dinlemeyi_ayarla(self, acik: bool) -> None:
         self.cagrilar.append(("dinleme", acik))
 
+    def ayarlar(self) -> list[dict]:
+        return []
+
+    def ayar_degistir(self, ad, deger) -> None:
+        if ad != "vad.barge_in":
+            raise ValueError("bilinmeyen")
+        self.cagrilar.append((ad, deger))
+
     def durdur(self) -> None:
         self.cagrilar.append("dur")
 
@@ -128,6 +136,20 @@ async def test_komutlar_ve_bozuk_satirlar(ortam) -> None:
     await p.yaz({"k": "kapat"})
     await _bekle(lambda: "dur" in j.cagrilar)
     assert j.cagrilar.count("konus") == 1
+
+
+async def test_ayar_butun_pencerelere_gider(ortam) -> None:
+    _, j, _, baglan = ortam
+    p, q = await baglan(), await baglan()
+    for x in (p, q):
+        assert (await x.oku())["ayarlar"] == []
+    await p.yaz({"k": "ayar", "ad": "vad.barge_in", "deger": False})
+    for x in (p, q):
+        assert await x.oku() == {"t": "ayarlar", "ayarlar": []}
+    assert j.cagrilar == [("vad.barge_in", False)]
+    await p.yaz({"k": "ayar", "ad": "security.allowed_file_roots", "deger": ["/"]})
+    assert [(await q.oku())["t"] for _ in range(2)] == ["hata", "ayarlar"]
+    assert len(j.cagrilar) == 1
 
 
 async def test_patlayan_komut_motoru_dusurmez(ortam) -> None:

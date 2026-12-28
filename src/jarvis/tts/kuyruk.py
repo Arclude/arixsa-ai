@@ -21,6 +21,7 @@ import logging
 from typing import Any
 
 from ..audio.player import StreamPlayer
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.tts")
 
@@ -79,7 +80,7 @@ class SeslendirmeKuyrugu:
             try:
                 if self._konusmaya_gec is not None:
                     self._konusmaya_gec()
-                log.debug("Seslendiriliyor: %r", cumle)
+                log.debug("Seslendiriliyor: %r", sozler(cumle))
                 await self._tts.speak(cumle, self._player)
             except asyncio.CancelledError:
                 raise

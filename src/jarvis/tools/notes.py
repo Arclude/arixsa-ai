@@ -22,6 +22,7 @@ from pathlib import Path
 
 from ..brain.turkce_zaman import AYLAR, GUNLER, cozumle, insan_okunur
 from ..config import load_config
+from ..logging_setup import sozler
 from ..reminders import HatirlaticiDeposu
 from ..security.policy import Risk
 from ..security.sanitize import sarmala
@@ -223,6 +224,6 @@ async def hatirlatici_iptal(numara: int) -> str:
 
     h = bekleyen[numara - 1]
     if _depo().sil(h.kimlik):
-        log.info("Hatırlatıcı iptal edildi: %r", h.mesaj)
+        log.info("Hatırlatıcı iptal edildi: %r", sozler(h.mesaj))
         return f"İptal ettim: {h.mesaj}"
     return "Hatırlatıcı bulunamadı, belki zaten tetiklendi."

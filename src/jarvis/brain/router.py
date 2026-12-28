@@ -22,6 +22,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from ..config import Config
+from ..logging_setup import sozler
 from ..security.policy import Risk
 from ..tools.registry import KAYIT
 from .intents import Eslesme, NiyetEslestirici, negatif_ifadeleri_yukle, niyetleri_yukle
@@ -154,7 +155,7 @@ class Router:
         eslesme = self._eslestirici.esle(komut)
         if eslesme is None:
             self._sayac["claude"] += 1
-            log.info("Hızlı yol eşleşmedi → Claude: %r", metin)
+            log.info("Hızlı yol eşleşmedi → Claude: %r", sozler(metin))
             return Yonlendirme(hizli_yol=False)
 
         cevap = await self._aracı_calistir(eslesme)
@@ -165,7 +166,7 @@ class Router:
         self._sayac["hızlı"] += 1
         log.info(
             "Hızlı yol: %s (%s, %.3f) → %r",
-            eslesme.niyet.ad, eslesme.yontem, eslesme.skor, cevap,
+            eslesme.niyet.ad, eslesme.yontem, eslesme.skor, sozler(cevap),
         )
         return Yonlendirme(
             hizli_yol=True,
@@ -204,7 +205,7 @@ class Router:
 
         # Araç "yapamadım" dediyse Claude daha iyi bir cevap üretebilir.
         if metin.startswith(("İşlem yapılmadı", "Araç hatası")):
-            log.info("Hızlı yol aracı iş göremedi → Claude devralıyor: %s", metin)
+            log.info("Hızlı yol aracı iş göremedi → Claude devralıyor: %s", sozler(metin))
             return None
 
         return metin

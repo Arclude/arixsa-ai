@@ -18,6 +18,7 @@ import shutil
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from ..logging_setup import sozler
 from .policy import Risk
 
 log = logging.getLogger("jarvis.security.confirm")
@@ -151,7 +152,7 @@ class SesliOnaylayici:
         sonuc = onay_coz(metin, self._risk)
         if sonuc is None:
             return False
-        log.info("Onay sorusuna sözlü cevap: %r → %s", metin, "evet" if sonuc else "hayır")
+        log.info("Onay sorusuna sözlü cevap: %r → %s", sozler(metin), "evet" if sonuc else "hayır")
         self._cevap.set_result(sonuc)
         return True
 

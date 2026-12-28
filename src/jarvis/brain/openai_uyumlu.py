@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 
 from ..config import Config
+from ..logging_setup import sozler
 
 # BrainError tek yerde tanımlı kalmalı: app.py tek bir except ile iki arka ucu
 # da yakalıyor, ayrı sınıflar sessizce yakalanmayan hataya dönüşür.
@@ -156,6 +157,15 @@ class OpenAIUyumluBrain:
     @property
     def model(self) -> str:
         return self._cfg.brain.model
+
+    @property
+    def gecmis(self) -> list[dict]:
+        """Düz konuşma. Araç çağrıları başka modele taşınmaz."""
+        return [
+            {"role": m["role"], "content": m["content"]}
+            for m in self._gecmis
+            if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str)
+        ]
 
     def gecmisi_yukle(self, gecmis: list[dict]) -> None:
         """Yedek olarak devreye girerken sohbeti ana beyinden devralır."""
@@ -357,7 +367,7 @@ class OpenAIUyumluBrain:
         try:
             girdi = json.loads(ham_arg)
         except json.JSONDecodeError:
-            log.warning("Araç '%s' için bozuk argüman: %.200s", ad, ham_arg)
+            log.warning("Araç '%s' için bozuk argüman: %.200s", ad, sozler(ham_arg))
             return f"Araç argümanları çözümlenemedi: {ad}"
 
         try:

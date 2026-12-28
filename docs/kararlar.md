@@ -1265,3 +1265,26 @@ arama, konuşma/mail okuma ve etiket listesi.
 - Doğrulama kodu, parola ve giriş bağlantısı özete yazılmaz. Bu kural yalnızca prompttadır.
 - Hesaplardan birine ulaşılamazsa sonuç "eksik" diye işaretlenir; "mailin yok" denmesin.
 - Sesli okunan cevap diğer cevaplar gibi yerel günlüğe de düşer.
+
+## K-053 — Ayarlar penceresi; motorun belleği
+
+**Ayarlar** alttaki dişli simgesinden ya da `Ctrl+,` ile açılır; seçim hemen geçerli olur.
+
+- Liste, metinler ve izinli değerler motordadır (`ayarlar.py`); pencere yalnızca çizer. Yeni bir ayar
+  için Rust tarafına dokunulmaz.
+- `jarvis.toml` varsayılan olarak kalır. Seçimler `~/.config/jarvis/ayarlar.json`a yazılır ve onu ezer;
+  bozuk dosya açılışı durdurmaz.
+- Güvenlik ayarları (dosya kökleri, izinli komutlar, onay süresi, uç nokta adresi) listede yok ve
+  soketten de değiştirilemez.
+- Model değişince beyin tur aralarında yeniden kurulur, sohbet taşınır. Devredilmiş zor iş eski beyinde biter.
+- "Konuşmaları günlüğe yazma" kapalıysa söylenenler ve cevaplar yerine uzunlukları yazılır. Onay istenen
+  işlemlerin parametreleri yine yazılır; eski günlük silinmez.
+- Yazı boyutu pencerenindir: `~/.config/arixsa/pencere.json`.
+
+**Bellek:** glibc, modeller yüklenirken açılan geçici alanı süreçte tutuyordu. Isınma bitince ve Whisper
+karttan inince `malloc_trim` çağrılır (`bellek.py`).
+
+| Motorun RAM'i | önce | sonra |
+|---|---|---|
+| açılıştan sonra | 2777 MB | 1505 MB |
+| boşta, Whisper RAM'deyken | 3981 MB | 2733 MB |

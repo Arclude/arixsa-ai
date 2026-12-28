@@ -4,9 +4,9 @@ Masaüstü penceresi `$XDG_RUNTIME_DIR/arixsa/motor.sock` üzerinden bağlanır.
 Protokol satır başına bir JSON nesnesi:
 
 * motor → pencere: `{"t": "durum" | "asama" | "seviye" | "kullanici" | "cevap" |
-  "hata" | "bilgi" | "dinleme" | "hazir", …}`. İlk satır her zaman `durum`dur;
+  "hata" | "bilgi" | "dinleme" | "hazir" | "ayarlar", …}`. İlk satır her zaman `durum`dur;
   son iletiler de onun içindedir, pencere sonradan açılsa da sohbet eksik kalmaz.
-* pencere → motor: `{"k": "metin" | "konus" | "dinleme" | "kapat", …}`.
+* pencere → motor: `{"k": "metin" | "konus" | "dinleme" | "ayar" | "kapat", …}`.
 
 Soket yalnızca bu kullanıcıya açıktır. Onay kapısı burada DEĞİL: riskli araçlar
 komut nereden gelirse gelsin kendi onay penceresini açar.
@@ -113,6 +113,7 @@ class Servis:
             "sesli": bool(self._sesli),
             "eksik": self._eksik,
             "gecmis": list(self._gecmis),
+            "ayarlar": self._jarvis.ayarlar(),
         }
 
     # --- pencere → motor ------------------------------------------------ #
@@ -141,10 +142,21 @@ class Servis:
             case "dinleme":
                 if isinstance(k.get("acik"), bool):
                     self._jarvis.dinlemeyi_ayarla(k["acik"])
+            case "ayar":
+                self._ayar(k.get("ad"), k.get("deger"))
             case "kapat":
                 self._jarvis.durdur()
             case diger:
                 log.warning("Bilinmeyen komut: %r", diger)
+
+    def _ayar(self, ad: Any, deger: Any) -> None:
+        try:
+            self._jarvis.ayar_degistir(ad, deger)
+        except (ValueError, OSError) as exc:
+            log.error("Ayar değişmedi: %s", exc)
+            self._yay({"t": "hata", "metin": f"Ayar değişmedi: {exc}"})
+        # Başarısızsa da gönderilir: pencere gerçek değere dönsün, öteki pencereler de görsün.
+        self._yay({"t": "ayarlar", "ayarlar": self._jarvis.ayarlar()})
 
     async def _metin(self, metin: str) -> None:
         try:

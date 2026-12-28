@@ -40,7 +40,9 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import bellek
 from ..config import AudioCfg, SttCfg
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.stt")
 
@@ -324,6 +326,8 @@ class YerelModel:
                 log.exception("Whisper karttan alınamadı")
             else:
                 log.info("Whisper boşta — ekran kartı belleği bırakıldı")
+        # Kilidin dışında: o sırada gelen "Hey Arixsa" bunu beklemesin.
+        bellek.geri_ver()
 
     @staticmethod
     def _kart_modeli(model) -> bool:
@@ -472,7 +476,7 @@ class YerelStream:
         if kalan_s is not None and kalan_s < _ASGARI_KONUSMA_S and metin:
             log.info(
                 "Konuşma çok kısa (%.2f sn) — uydurma sayılıp atıldı: %r",
-                kalan_s, metin,
+                kalan_s, sozler(metin),
             )
             return ""
         return metin
@@ -481,7 +485,7 @@ class YerelStream:
     def _duzelt(cls, metin: str) -> str:
         """Hızlı yolun beklediği sözcük biçimine yaklaştırır."""
         if cls._uydurma_mi(metin):
-            log.info("Whisper uydurması atıldı: %r", metin)
+            log.info("Whisper uydurması atıldı: %r", sozler(metin))
             return ""
         return _YUZDE.sub(r"yüzde \1", metin)
 

@@ -21,6 +21,7 @@ import numpy as np
 import websockets
 
 from ..config import AudioCfg, SttCfg
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.stt")
 
@@ -116,7 +117,7 @@ class DeepgramStream:
                         metin = secenekler[0].get("transcript", "").strip()
                         if metin and mesaj.get("is_final"):
                             self._parcalar.append(metin)
-                            log.debug("Deepgram parça: %r", metin)
+                            log.debug("Deepgram parça: %r", sozler(metin))
                 elif tur == "Error":
                     log.error("Deepgram hatası: %s", mesaj)
         except asyncio.CancelledError:

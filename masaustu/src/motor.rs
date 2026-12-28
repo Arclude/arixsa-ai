@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::kure::Asama;
 
@@ -28,6 +28,9 @@ pub enum Haber {
         sesli: bool,
         eksik: Vec<String>,
         gecmis: Vec<Haber>,
+        /// Eski bir motor göndermez.
+        #[serde(default)]
+        ayarlar: Vec<Ayar>,
     },
     Asama { asama: AsamaAdi },
     Seviye { seviye: f32 },
@@ -36,10 +39,22 @@ pub enum Haber {
     Hata { metin: String },
     Bilgi { metin: String },
     Dinleme { acik: bool },
+    Ayarlar { ayarlar: Vec<Ayar> },
     Hazir { sesli: bool, eksik: Vec<String> },
     /// Bağlantı yok; motorun değil bu dosyanın haberi.
     #[serde(skip)]
     Koptu,
+}
+
+/// Motorun değiştirilebilir bir ayarı. Liste ve metinler motordandır (`ayarlar.py`, K-053).
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+pub struct Ayar {
+    pub ad: String,
+    pub bolum: String,
+    pub baslik: String,
+    pub aciklama: String,
+    pub deger: Value,
+    pub secenekler: Vec<(Value, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
@@ -145,6 +160,27 @@ pub fn dinle(acik: bool) {
     gonder(&json!({"k": "dinleme", "acik": acik}));
 }
 
+pub fn ayarla(ad: &str, deger: &Value) {
+    gonder(&json!({"k": "ayar", "ad": ad, "deger": deger}));
+}
+
+/// Oturum açılınca motor kendiliğinden başlıyor mu? Sorulamazsa `None`.
+pub fn acilista() -> Option<bool> {
+    let c = Command::new("systemctl").args(["--user", "is-enabled", SERVIS]).output().ok()?;
+    match String::from_utf8_lossy(&c.stdout).trim() {
+        "enabled" => Some(true),
+        "disabled" => Some(false),
+        _ => None,
+    }
+}
+
+/// Ayarlar ve gerçek sonucu döndürür.
+pub fn acilista_ayarla(acik: bool) -> Option<bool> {
+    let is = if acik { "enable" } else { "disable" };
+    let _ = Command::new("systemctl").args(["--user", is, SERVIS]).output();
+    acilista()
+}
+
 pub fn kapat() {
     gonder(&json!({"k": "kapat"}));
 }
@@ -161,9 +197,14 @@ mod testler {
                 {"t":"cevap","metin":"on iki","kaynak":"HIZLI_YOL","ayrinti":"saat","sure_ms":42}]}"#,
         )
         .unwrap();
-        let Haber::Durum { asama, gecmis, .. } = h else { panic!() };
+        let Haber::Durum { asama, gecmis, ayarlar, .. } = h else { panic!() };
         assert_eq!((Asama::from(asama), gecmis.len()), (Asama::Dusunuyor, 2));
+        assert!(ayarlar.is_empty());
         assert_eq!(gecmis[0], Haber::Kullanici { metin: "saat kaç".into() });
+        let h = r#"{"t":"ayarlar","ayarlar":[{"ad":"vad.barge_in","bolum":"Dinleme","baslik":"x",
+            "aciklama":"y","deger":true,"secenekler":[[true,"Açık"],[false,"Kapalı"]]}]}"#;
+        let Haber::Ayarlar { ayarlar } = serde_json::from_str(h).unwrap() else { panic!() };
+        assert_eq!(ayarlar[0].secenekler[0], (ayarlar[0].deger.clone(), "Açık".into()));
         assert!(serde_json::from_str::<Haber>(r#"{"t":"yeni-bir-sey"}"#).is_err());
     }
 }

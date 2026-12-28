@@ -18,6 +18,7 @@ import httpx
 
 from ..audio.player import StreamPlayer
 from ..config import TtsCfg
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.tts")
 
@@ -75,7 +76,7 @@ class ElevenLabsTTS:
 
         onbellek = self._onbellek_yolu(metin) if self._onbelleklenebilir(metin) else None
         if onbellek is not None and onbellek.is_file():
-            log.debug("TTS önbellekten: %r", metin[:40])
+            log.debug("TTS önbellekten: %r", sozler(metin[:40]))
             player.feed(onbellek.read_bytes())
             return
 

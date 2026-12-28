@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from . import ayarlar, bellek
 from .audio.capture import AudioCapture, AyriDinleme
 from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
@@ -26,7 +27,7 @@ from .audio.wake import WakeWordDetector
 from .brain import BrainError, beyin_olustur
 from .brain.router import Router, yalniz_cagri, yarim_mi
 from .config import Config
-from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, stage
+from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, sozler, stage
 from .mcp_istemci import McpYoneticisi
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
@@ -117,6 +118,10 @@ class Jarvis:
         # Beklenmeyen görevler (bip gibi). Referans tutulmazsa asyncio görevi
         # çöpe atabiliyor; bitince kendiliğinden düşer.
         self._arka_gorevler: set[asyncio.Task] = set()
+        # Ayar değişti, beyin henüz yenilenmedi.
+        self._beyin_eski = False
+        # Yerine yenisi kuruldu ama devrettiği iş sürüyor.
+        self._emekli_beyinler: list[Any] = []
 
     # ----------------------------------------------------------------- #
     # Durum / olay yayını
@@ -258,7 +263,7 @@ class Jarvis:
                     if ver(metin):
                         self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
                         return
-                    log.info("Onay cevabı sayılmadı: %r", metin)
+                    log.info("Onay cevabı sayılmadı: %r", sozler(metin))
         finally:
             self._cevap_dinlenmiyor.set()
             if self._asama is Asama.DINLIYOR:
@@ -269,6 +274,8 @@ class Jarvis:
             await self._tts.aclose()
         if self._brain is not None:
             await self._brain.aclose()
+        for beyin in list(self._emekli_beyinler):
+            await beyin.aclose()
         # Beyinden SONRA: kapanırken araç çağrısı sürüyor olmasın.
         await self._mcp.kapat()
 
@@ -292,6 +299,38 @@ class Jarvis:
     @property
     def dinleme_acik(self) -> bool:
         return self._dinleme_acik
+
+    def ayarlar(self) -> list[dict[str, Any]]:
+        return ayarlar.liste(self._cfg)
+
+    def ayar_degistir(self, ad: Any, deger: Any) -> None:
+        """Penceredeki seçim. Yeniden başlatmadan geçerli olur; geçersizse ValueError."""
+        if ayarlar.degistir(self._cfg, ad, deger).beyin and self._brain is not None:
+            self._beyin_eski = True
+            self._arka_plan_baslat(self._beyni_yenile())
+
+    async def _beyni_yenile(self) -> None:
+        """Beyni yeni ayarlarla kurar, sohbeti taşır. Süren tur eskisiyle biter."""
+        async with self._tur_kilidi:
+            if not self._beyin_eski or self._dur.is_set():
+                return  # art arda değişikliklerin ilki hepsini işledi
+            self._beyin_eski = False
+            eski = self._brain
+            try:
+                yeni = beyin_olustur(self._cfg, araclari_al(), duyur=self._derin_duyur)
+            except ValueError as exc:
+                log.error("Beyin yeni ayarlarla kurulamadı: %s", exc)
+                self._olaylar.yayinla(Olay.HATA, metin=f"Ayar uygulanamadı: {exc}")
+                return
+            if hasattr(yeni, "gecmisi_yukle"):
+                yeni.gecmisi_yukle(getattr(eski, "gecmis", []))
+            self._brain = yeni
+        # Kilit bırakıldıktan sonra: devredilmiş iş sonucunu duyururken onu bekler.
+        self._emekli_beyinler.append(eski)
+        if hasattr(eski, "arka_isleri_bekle"):
+            await eski.arka_isleri_bekle()
+        self._emekli_beyinler.remove(eski)
+        await eski.aclose()
 
     def durdur(self) -> None:
         """Ses döngüsünden düzgün çıkışı iste."""
@@ -338,7 +377,7 @@ class Jarvis:
                 cevap.sure_ms = (time.perf_counter() - t0) * 1000
                 basarili = True
                 self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
-                log.info("ARIXSA: %r", cevap.metin)
+                log.info("ARIXSA: %r", sozler(cevap.metin))
             except (BrainError, TtsError) as exc:
                 log.error("%s", exc)
                 self._olaylar.yayinla(Olay.HATA, metin=str(exc))
@@ -509,7 +548,7 @@ class Jarvis:
     # ----------------------------------------------------------------- #
 
     async def _metin_modu(self, komut: str) -> int:
-        log.info("Metin modu: %r", komut)
+        log.info("Metin modu: %r", sozler(komut))
         assert self._router is not None
 
         with stage("router-ısıtma"):
@@ -652,6 +691,7 @@ class Jarvis:
             if isinstance(sonuc, Exception):
                 log.error("Arka plan ısıtma başarısız (ARIXSA yine de çalışır)",
                           exc_info=sonuc)
+        await asyncio.to_thread(bellek.geri_ver)
 
     async def _tts_onbellegi_isit(self) -> None:
         """Hızlı yolun sık cevaplarını önceden seslendirip diske yaz.
@@ -733,7 +773,7 @@ class Jarvis:
                 self._olaylar.yayinla(Olay.BILGI, metin="Konuşma algılanmadı.")
             return False
 
-        log.info("Kullanıcı: %r", metin)
+        log.info("Kullanıcı: %r", sozler(metin))
         self._olaylar.yayinla(Olay.KULLANICI, metin=metin)
 
         self._asamaya_gec(Asama.DUSUNUYOR)
@@ -775,7 +815,7 @@ class Jarvis:
                 "hızlı yol" if cevap.kaynak is Kaynak.HIZLI_YOL else "beyin"
             )
             cevap.asamalar = zamanlayici.asamalar()
-            log.info("ARIXSA: %r", cevap.metin)
+            log.info("ARIXSA: %r", sozler(cevap.metin))
             self._olaylar.yayinla(Olay.CEVAP, cevap=cevap)
         except BrainError as exc:
             log.error("%s", exc)
@@ -870,10 +910,10 @@ class Jarvis:
         )
         for _ in range(_AZAMI_PARCA - 1):
             if yalniz_cagri(metin, uyandi=uyandi):
-                log.info("Çağrı duyuldu, komut bekleniyor: %r", metin)
+                log.info("Çağrı duyuldu, komut bekleniyor: %r", sozler(metin))
                 metin, bekle = "", _CAGRI_BEKLE_MS
             elif yarim_mi(metin):
-                log.info("Cümle yarım, dinleme sürüyor: %r", metin)
+                log.info("Cümle yarım, dinleme sürüyor: %r", sozler(metin))
                 bekle = _YARIM_BEKLE_MS
             else:
                 break

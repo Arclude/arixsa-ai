@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..config import Config
+from ..logging_setup import sozler
 from .agent import Brain, BrainError
 
 log = logging.getLogger("jarvis.brain")
@@ -19,7 +20,7 @@ __all__ = ["Brain", "BrainError", "beyin_olustur"]
 
 
 async def _duyurma(gorev: str, sonuc: str) -> None:
-    log.info("Derin iş sonucu: %s", sonuc)
+    log.info("Derin iş sonucu: %s", sozler(sonuc))
 
 
 def beyin_olustur(
