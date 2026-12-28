@@ -1090,6 +1090,9 @@ Arterm'deki panelin karşılığı: `git.rs` komutları çalıştırır, `kaynak
 Etkin terminalin deposunu gösterir: dosya işaretleme, fark, geri alma, commit, gönder, çek,
 uzağı denetleme, geçmiş; alt çubuktaki dal adından dal değiştirme.
 
+- Yerleşim Arterm'inki gibi: üstte dal ve depo adı, altında açılır "Commit geçmişi" satırı,
+  commit kutusu, durum satırı, dosyalar. Görünümler arasında sol panelin **altındaki simgeler**
+  geçirir; yalnızca çalışan görünümlerin simgesi vardır. Panel her görünümde aynı genişliktedir.
 - git ayrı iş parçacığında, yalnızca panel açıkken 2 sn'de bir çalışır. İşlemler panelde adı
   yazan depoda yapılır, o arada terminal değişse bile.
 - Depo güvenilmeyen yerden gelmiş olabilir: fsmonitor, ext-diff ve textconv kapalı. Dosya

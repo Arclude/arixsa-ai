@@ -24,16 +24,16 @@ use crate::kaynak::{self, Kaynak};
 use crate::kullanim::{self, Hal, Oturum, Ozet, kisa};
 use crate::kure::{Asama, Kure};
 use crate::serit::{self, ipucu_yonlu, nokta};
-use crate::simge::{Simge, simge};
+use crate::simge::{Simge, renkli, simge};
 use crate::tema;
 use crate::uc::{self, Surec, Uc, UcNo};
 use crate::yazi::PLEX;
 
 const SOHBET: &str = "sohbet";
 const SEKMELER: &str = "sekmeler";
-const SOL_EN: f32 = 240.0;
+/// Bütün sol görünümlerde aynı: geçişte alttaki simgeler ve terminal yerinden oynamaz.
+const SOL_EN: f32 = 300.0;
 const SAG_EN: f32 = 320.0;
-const DEGISIKLIK_EN: f32 = 310.0;
 /// Sekme satırında "+" düğmesi ve boşluklar.
 const SEKME_PAYI: f32 = 52.0;
 const SEKME_ARA: f32 = 2.0;
@@ -615,12 +615,8 @@ impl Pencere {
         self.kenarlar && self.genislik >= if self.sag_var() { 1000.0 } else { 760.0 }
     }
 
-    fn sol_en(&self) -> f32 {
-        if self.degisiklikler { DEGISIKLIK_EN } else { SOL_EN }
-    }
-
     fn orta_en(&self) -> f32 {
-        let sol = if self.sol_var() { self.sol_en() } else { 0.0 };
+        let sol = if self.sol_var() { SOL_EN } else { 0.0 };
         let sag = if self.sag_var() { SAG_EN } else { 0.0 };
         (self.genislik - sol - sag).max(0.0)
     }
@@ -680,7 +676,7 @@ impl Pencere {
         column![
             serit::serit(&self.kullanim, diger_ajan, self.genislik),
             row![]
-                .push(self.sol_var().then(|| panel(self.sol(&adlar), self.sol_en())))
+                .push(self.sol_var().then(|| panel(self.sol(&adlar), SOL_EN)))
                 .push(orta)
                 .push(self.sag_var().then(|| panel(self.sag(), SAG_EN))),
             self.alt_cubuk(),
@@ -689,19 +685,48 @@ impl Pencere {
     }
 
     fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
-        let n = self.kaynak.degisen();
-        let ad = if n > 0 { format!("Değişiklikler {n}") } else { "Değişiklikler".into() };
-        let gecis = row![
-            kaynak::secenek("Ajanlar", !self.degisiklikler, Mesaj::Degisiklikler(Some(false))),
-            kaynak::secenek(ad, self.degisiklikler, Mesaj::Degisiklikler(Some(true))),
-        ]
-        .spacing(4);
         let icerik = if self.degisiklikler {
-            self.kaynak.panel(DEGISIKLIK_EN - 16.0).map(Mesaj::Kaynak)
+            self.kaynak.panel(SOL_EN - 16.0).map(Mesaj::Kaynak)
         } else {
-            self.uc_listesi(adlar)
+            container(self.uc_listesi(adlar)).padding(8).into()
         };
-        column![gecis, container(icerik).height(Fill)].spacing(8).padding(8).into()
+        column![container(icerik).height(Fill), kaynak::cizgi(), self.gecis()].into()
+    }
+
+    /// Sol panelin altında, görünümler arasında geçiren simgeler.
+    fn gecis(&self) -> Element<'_, Mesaj> {
+        let dugme = |s, ad: &'static str, kisayol: &'static str, adet: usize, secili, m| {
+            let renk = if secili { tema::METIN } else { tema::SOLUK_ACIK };
+            let icerik = row![renkli(s, 16.0, renk)]
+                .push((adet > 0).then(|| text(adet).size(12)))
+                .spacing(6)
+                .align_y(Alignment::Center);
+            let b = button(container(icerik).center_x(Fill))
+                .width(Fill)
+                .padding([7, 0])
+                .style(move |_, d| duz_dugme(secili, d))
+                .on_press(m);
+            let ipucu = row![text(ad).size(13)]
+                .push((!kisayol.is_empty()).then(|| text(kisayol).size(12).color(tema::SOLUK_ACIK)))
+                .spacing(10)
+                .align_y(Alignment::Center);
+            container(ipucu_yonlu(b.into(), ipucu.into(), tooltip::Position::Top)).width(Fill)
+        };
+        let git = self.degisiklikler;
+        row![
+            dugme(Simge::Terminal, "Ajanlar ve terminaller", "", 0, !git, Mesaj::Degisiklikler(Some(false))),
+            dugme(
+                Simge::Dal,
+                "Kaynak denetimi",
+                "Ctrl+Shift+G",
+                self.kaynak.degisen(),
+                git,
+                Mesaj::Degisiklikler(Some(true))
+            ),
+        ]
+        .spacing(4)
+        .padding([5, 8])
+        .into()
     }
 
     fn uc_listesi(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
