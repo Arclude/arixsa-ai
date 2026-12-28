@@ -20,12 +20,13 @@ pub enum Asama {
 }
 
 impl Asama {
+    /// Kürenin altındaki rozet.
     pub fn etiket(self) -> &'static str {
         match self {
-            Asama::Bekliyor => "Bekliyor",
-            Asama::Dinliyor => "Dinliyor",
-            Asama::Dusunuyor => "Düşünüyor",
-            Asama::Konusuyor => "Konuşuyor",
+            Asama::Bekliyor => "BEKLİYOR",
+            Asama::Dinliyor => "DİNLİYOR",
+            Asama::Dusunuyor => "DÜŞÜNÜYOR",
+            Asama::Konusuyor => "KONUŞUYOR",
         }
     }
 

@@ -7,7 +7,7 @@ use iced::{Alignment, Border, Color, Element, Fill, Length, border};
 use crate::kullanim::{Hal, Limit, Ozet, kisa, saat, simdi};
 use crate::tema;
 
-pub const YUKSEKLIK: f32 = 40.0;
+pub const YUKSEKLIK: f32 = 50.0;
 
 /// `arterm`: Arixsa'nın içinde açık, Claude dışındaki ajanlar.
 pub fn serit<'a, M: 'a>(o: &'a Ozet, arterm: usize, genislik: f32) -> Element<'a, M> {
@@ -35,22 +35,27 @@ pub fn serit<'a, M: 'a>(o: &'a Ozet, arterm: usize, genislik: f32) -> Element<'a
 
     container(
         row![
-            text("Arixsa").size(16),
-            space().width(if cubuk { 32 } else { 18 }),
-            ipucu(limitler.into(), limit_ayrinti(o)),
+            text("Arixsa").size(21).font(tema::BASLIK),
+            space().width(16),
+            container(space()).width(1).height(24).style(|_| tema::TEL_PARLAK.into()),
+            space().width(16),
+            ipucu(hap(limitler.into()), limit_ayrinti(o)),
             space::horizontal(),
-            ipucu(oturum.into(), oturum_ayrinti(o)),
-            space().width(if cubuk { 32 } else { 18 }),
-            ipucu(token.into(), token_ayrinti(o)),
+            ipucu(hap(oturum.into()), oturum_ayrinti(o)),
+            space().width(6),
+            ipucu(hap(token.into()), token_ayrinti(o)),
         ]
         .align_y(Alignment::Center),
     )
-    .padding([0, 18])
+    .padding([0, 14])
     .height(YUKSEKLIK)
     .center_y(YUKSEKLIK)
     .width(Fill)
-    .style(|_| tema::PANEL.into())
     .into()
+}
+
+fn hap<'a, M: 'a>(e: Element<'a, M>) -> Element<'a, M> {
+    container(e).padding([0, 14]).center_y(32).style(|_| tema::cam(tema::HAP)).into()
 }
 
 fn etiket<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
@@ -58,7 +63,7 @@ fn etiket<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
 }
 
 fn deger<'a, M: 'a>(s: String) -> Element<'a, M> {
-    text(s).size(14).wrapping(text::Wrapping::None).into()
+    text(s).size(13).font(tema::SANS_KALIN).wrapping(text::Wrapping::None).into()
 }
 
 fn limit_rengi(yuzde: f64) -> Color {
@@ -93,7 +98,7 @@ fn limit<'a, M: 'a>(ad: &'a str, l: Option<Limit>, cubuk: bool) -> Element<'a, M
             .style(|_| dolgu(tema::KADEME_UST, 2.0)),
         );
     }
-    r.push(text(yazi).size(14).color(renk)).into()
+    r.push(text(yazi).size(13).font(tema::SANS_KALIN).color(renk)).into()
 }
 
 fn dolgu(renk: Color, yaricap: f32) -> container::Style {
@@ -138,11 +143,7 @@ pub fn ipucu_yonlu<'a, M: 'a>(
 ) -> Element<'a, M> {
     tooltip(
         e,
-        container(ayrinti).padding([10, 14]).style(|_| container::Style {
-            background: Some(tema::KADEME.into()),
-            border: Border { color: tema::TEL_PARLAK, width: 1.0, radius: 8.0.into() },
-            ..container::Style::default()
-        }),
+        container(ayrinti).padding([10, 14]).style(|_| tema::kutu()),
         yon,
     )
     .gap(4)

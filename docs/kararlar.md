@@ -1125,3 +1125,15 @@ tıklayınca ayrıntı ve dosyalar, dosyaya tıklayınca farkı. Esc bir adım g
 - Simgeler paketlerden gömülüdür (`masaustu/simgeler/LISANS.md`, MIT).
 - Arterm'de olup burada olmayan: yapay zekâyla commit mesajı (farkı Gemini'ye gönderir, ayrıca
   sorulacak), sağ tıkta "Dosyayı aç" (düzenleyici gelince).
+
+## K-044 — Pencerenin görünümü arclude.com'un dilinde
+
+Zemin `#050505`, üstten hafif ışık ve çok soluk ızgara (`arkaplan.rs`; yalnızca boy değişince çizilir).
+Yan paneller ince beyaz çerçeveli yarı saydam kart, düğmeler ve sekmeler hap biçiminde, asıl iş beyaz
+düğme. Başlıklar Bricolage Grotesque, arayüz Manrope, terminal ve kod JetBrains Mono; dosyalar
+`masaustu/yazitipi/` altında gömülü (OFL). Yüzeyler ve yarıçaplar `tema.rs`de toplanır.
+
+- K-041'in "renk yalnızca durum" kuralı sürer, tonlar sitenin yeşiline göre yenilendi.
+- Öne açılan kutular saydam değildir, alttaki yazı görünmez.
+- Terminalin çevresindeki boşluk 2 px kaldı. Arclude logosu kullanılmadı, programın adı Arixsa.
+- Boşta işlemci %3,3; kaynak denetimi açıkken %5.

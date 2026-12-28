@@ -1,28 +1,55 @@
-//! Renkler. Arayüz siyah beyaz (K-034), renk yalnızca durum içindir (K-041);
+//! Renkler ve yüzeyler, arclude.com'un dilinde (K-044): siyaha yakın zemin, ince beyaz çerçeveli
+//! yarı saydam kartlar, hap biçimli düğmeler. Renk yalnızca durum içindir (K-041);
 //! terminal programları kendi renklerini kullanır.
 
 use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
-use iced::Color;
+use iced::font::Weight;
+use iced::widget::container;
+use iced::{Color, Font, border};
 
-pub const ZEMIN: Color = Color::BLACK;
-/// Üst şerit ve yan paneller; terminal bunların arasında tam siyah kalır.
-pub const PANEL: Color = gri(0x11);
-pub const KADEME: Color = gri(0x1c);
-pub const KADEME_UST: Color = gri(0x2a);
-pub const TEL: Color = gri(0x2c);
-pub const TEL_PARLAK: Color = gri(0x6b);
-pub const METIN: Color = gri(0xe8);
-pub const SOLUK: Color = gri(0x8a);
-pub const SOLUK_ACIK: Color = gri(0xab);
+pub const ZEMIN: Color = gri(0x05);
+/// Kartların üstünde açılan kutular; altındaki yazı görünmesin diye saydam değildir.
+pub const KADEME: Color = gri(0x13);
+pub const KADEME_UST: Color = gri(0x22);
+pub const TEL: Color = beyaz(0.09);
+pub const TEL_PARLAK: Color = beyaz(0.24);
+pub const METIN: Color = gri(0xf5);
+pub const SOLUK: Color = gri(0x8c);
+pub const SOLUK_ACIK: Color = gri(0xb0);
 
 /// Renk yalnızca durum bildirir: çalışıyor, sizi bekliyor, limit doluyor.
-pub const YESIL: Color = renk(0x8f, 0xcf, 0x7f);
-pub const KEHRIBAR: Color = renk(0xe9, 0xb9, 0x5c);
-pub const KIRMIZI: Color = renk(0xf2, 0x7d, 0x76);
+pub const YESIL: Color = renk(0x34, 0xd3, 0x99);
+pub const KEHRIBAR: Color = renk(0xfb, 0xbf, 0x24);
+pub const KIRMIZI: Color = renk(0xf8, 0x71, 0x71);
 
-pub const UC_ZEMIN: Rgb = Rgb { r: 0, g: 0, b: 0 };
+pub const SANS: Font = Font::with_name("Manrope");
+pub const SANS_KALIN: Font = Font { weight: Weight::Semibold, ..SANS };
+/// Başlıklar.
+pub const BASLIK: Font = Font { weight: Weight::ExtraBold, ..Font::with_name("Bricolage Grotesque 24pt") };
+pub const MONO: Font = Font::with_name(crate::yazi::AILE);
+
+/// Yan panellerin, terminalin ve küçük parçaların köşe yarıçapları.
+pub const KART: f32 = 16.0;
+pub const EKRAN: f32 = 14.0;
+pub const HAP: f32 = 999.0;
+
+/// Yarı saydam kart.
+pub fn cam(yaricap: f32) -> container::Style {
+    container::Style::from(beyaz(0.03)).border(border::rounded(yaricap).color(TEL).width(1))
+}
+
+/// Öne açılan kutu.
+pub fn kutu() -> container::Style {
+    container::Style::from(KADEME).border(border::rounded(12).color(beyaz(0.14)).width(1))
+}
+
+pub const UC_ZEMIN: Rgb = Rgb { r: 5, g: 5, b: 5 };
 pub const UC_METIN: Rgb = Rgb { r: 0xe0, g: 0xe0, b: 0xe0 };
 pub const UC_SECIM: Rgb = Rgb { r: 0x3a, g: 0x3a, b: 0x3a };
+
+const fn beyaz(a: f32) -> Color {
+    Color { a, ..Color::WHITE }
+}
 
 const fn gri(v: u8) -> Color {
     renk(v, v, v)

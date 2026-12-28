@@ -13,14 +13,14 @@ use iced::widget::{
     button, column, container, hover, mouse_area, opaque, operation, responsive, row, scrollable,
     space, stack, text, text_editor, tooltip,
 };
-use iced::{Alignment, Border, Color, Element, Fill, Font, Padding, Task, border, keyboard};
+use iced::{Alignment, Border, Color, Element, Fill, Padding, Task, border, keyboard};
 
 use crate::git::{self, Commit, CommitDosyasi, Dosya, Durum, Satir, Secim, Tur};
 use crate::grafik::{self, Grafik, ad_ve_klasor};
-use crate::pencere::{duz_dugme, ince_kaydirma, kisalt, sigdir};
+use crate::pencere::{ana_dugme, duz_dugme, ince_kaydirma, kisalt, sigdir};
 use crate::serit::ipucu_yonlu;
 use crate::simge::{Simge, dosya_simgesi, renkli};
-use crate::tema;
+use crate::tema::{self, MONO};
 
 /// Commit mesajı kutusunun kimliği (klavye odağı için).
 pub const MESAJ: &str = "commit-mesaji";
@@ -30,7 +30,6 @@ const DOSYA_SATIRI: f32 = 30.0;
 /// "Commit edildi." gibi bildirimler bu kadar durur; hatalar sonraki işleme kadar kalır.
 const BILDIRIM: Duration = Duration::from_secs(4);
 const SATIR: f32 = 19.0;
-const MONO: Font = Font::with_name("IBM Plex Mono");
 const MONO_PUNTO: f32 = 13.0;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -564,10 +563,7 @@ impl Kaynak {
         )
         .width(Fill)
         .padding([6, 10])
-        .style(|_| {
-            container::Style::from(tema::KADEME)
-                .border(border::rounded(8).color(tema::TEL_PARLAK).width(1))
-        });
+        .style(|_| tema::kutu());
         Some(container(kutu).padding([6, 8]).into())
     }
 
@@ -591,7 +587,7 @@ impl Kaynak {
                 )
                 .padding([1, 4])
                 .style(|_| {
-                    container::Style::default().border(border::rounded(5).color(tema::TEL).width(1))
+                    container::Style::default().border(border::rounded(tema::HAP).color(tema::TEL).width(1))
                 })
             })
         };
@@ -604,8 +600,8 @@ impl Kaynak {
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding([4, 9])
-        .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(8)));
+        .padding([4, 10])
+        .style(|_| tema::cam(tema::HAP));
         let sol = row![hap]
             .push(sayac(Simge::Yukari, d.ileri))
             .push(sayac(Simge::Asagi, d.geri))
@@ -673,7 +669,7 @@ impl Kaynak {
                         tema::TEL
                     },
                     width: 1.0,
-                    radius: 10.0.into(),
+                    radius: 12.0.into(),
                 },
                 placeholder: tema::SOLUK,
                 value: tema::METIN,
@@ -757,9 +753,9 @@ impl Kaynak {
         };
         let sayi = container(text(d.dosyalar.len()).size(11).color(tema::SOLUK_ACIK))
             .padding([1, 6])
-            .style(|_| container::Style::default().border(border::rounded(8).color(tema::TEL).width(1)));
+            .style(|_| container::Style::default().border(border::rounded(tema::HAP).color(tema::TEL).width(1)));
         let ust = row![
-            text("Değişiklikler").size(12).color(tema::SOLUK_ACIK),
+            text("Değişiklikler").size(14).font(tema::BASLIK),
             sayi,
             space::horizontal(),
             text("Tümü").size(12).color(tema::SOLUK_ACIK),
@@ -778,7 +774,7 @@ impl Kaynak {
             )
             .width(Fill)
             .padding([5, 8])
-            .style(|_| container::Style::from(tema::KADEME).border(border::rounded(7)))
+            .style(|_| container::Style::from(tema::KADEME).border(border::rounded(10)))
         });
         column![]
             .push(ayrildi)
@@ -842,10 +838,7 @@ impl Kaynak {
         })))
         .padding(4)
         .width(190)
-        .style(|_| {
-            container::Style::from(tema::KADEME)
-                .border(border::rounded(8).color(tema::TEL_PARLAK).width(1))
-        });
+        .style(|_| tema::kutu());
         let yer = container(opaque(kutu))
             .padding(Padding { top: y.clamp(0.0, (boy - kutu_boy).max(0.0)), left: 40.0, ..Padding::ZERO })
             .width(Fill)
@@ -878,7 +871,7 @@ impl Kaynak {
             .padding(Padding { left: 10.0, ..Padding::ZERO })
             .center_y(DOSYA_SATIRI)
             .style(|_| {
-                container::Style::default().background(tema::KADEME).border(border::rounded(6))
+                container::Style::default().background(tema::KADEME).border(border::rounded(10))
             })
             .into();
         }
@@ -916,7 +909,7 @@ impl Kaynak {
                     (_, true) => Some(tema::KADEME.into()),
                     _ => None,
                 },
-                border: border::rounded(6),
+                border: border::rounded(10),
                 ..container::Style::default()
             }
         };
@@ -942,7 +935,7 @@ impl Kaynak {
         // Geri alma düğmesi yalnızca satırın üzerindeyken görünür.
         let ustu = geri.map(|m| {
             container(kucuk_dugme(Simge::Geri, "Değişikliği geri al".into(), Some(m)))
-                .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(6)))
+                .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(10)))
         });
         let ustu = container(row![].push(ustu))
             .align_x(Alignment::End)
@@ -1004,7 +997,7 @@ impl Kaynak {
                 .style(|_| {
                     container::Style::default()
                         .background(tema::ZEMIN)
-                        .border(border::rounded(10).color(tema::TEL).width(1))
+                        .border(border::rounded(tema::EKRAN).color(tema::TEL).width(1))
                 })
                 .into(),
         )
@@ -1095,7 +1088,7 @@ fn ortada<'a>(im: Option<Simge>, baslik: &'a str, alt: String) -> Element<'a, Me
     container(
         column![]
             .push(im)
-            .push(text(baslik).size(14))
+            .push(text(baslik).size(17).font(tema::BASLIK))
             .push((!alt.is_empty()).then(|| text(alt).size(12).color(tema::SOLUK_ACIK).center()))
             .spacing(8)
             .align_x(Alignment::Center),
@@ -1124,21 +1117,24 @@ fn kucuk_dugme<'a>(s: Simge, ipucu: String, m: Option<Mesaj>) -> Element<'a, Mes
 
 fn genis_dugme<'a>(ad: &'a str, ana: bool, m: Option<Mesaj>) -> Element<'a, Mesaj> {
     let acik = m.is_some();
-    button(text(ad).size(13).width(Fill).center())
+    button(text(ad).size(13).font(tema::SANS_KALIN).width(Fill).center())
         .width(Fill)
-        .padding([6, 8])
+        .padding([8, 8])
         .style(move |_, d| {
             let ustunde = matches!(d, button::Status::Hovered | button::Status::Pressed);
-            let (zemin, yazi) = match (acik, ana) {
-                (false, true) => (tema::SOLUK, tema::ZEMIN),
-                (false, false) => (tema::KADEME, tema::SOLUK),
-                (true, true) => (if ustunde { Color::WHITE } else { tema::METIN }, tema::ZEMIN),
-                (true, false) => (if ustunde { tema::TEL_PARLAK } else { tema::KADEME_UST }, tema::METIN),
-            };
+            if ana && acik {
+                return ana_dugme(d);
+            }
             button::Style {
-                background: Some(zemin.into()),
-                text_color: yazi,
-                border: border::rounded(9),
+                background: match (ana, acik && ustunde) {
+                    (true, _) => Some(tema::KADEME_UST.into()),
+                    (_, true) => Some(tema::KADEME_UST.into()),
+                    _ => None,
+                },
+                text_color: if acik { tema::METIN } else { tema::SOLUK },
+                border: border::rounded(tema::HAP)
+                    .color(if acik { tema::TEL_PARLAK } else { tema::TEL })
+                    .width(1),
                 ..Default::default()
             }
         })

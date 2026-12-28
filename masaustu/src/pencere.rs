@@ -12,11 +12,12 @@ use iced::widget::{
     space, stack, text, text_input, tooltip,
 };
 use iced::{
-    Alignment, Border, Element, Event, Fill, Font, Subscription, Task, Theme, border,
+    Alignment, Border, Element, Event, Fill, Subscription, Task, Theme, border,
     clipboard, event, mouse, window,
 };
 
 use crate::Secenek;
+use crate::arkaplan::arkaplan;
 use crate::altcubuk::{self, Parca};
 use crate::gorunum::{Gorunum, UcMesaj};
 use crate::git;
@@ -27,7 +28,7 @@ use crate::serit::{self, ipucu_yonlu, nokta};
 use crate::simge::{Simge, renkli, simge};
 use crate::tema;
 use crate::uc::{self, Surec, Uc, UcNo};
-use crate::yazi::PLEX;
+use crate::yazi::YAZILAR;
 
 const SOHBET: &str = "sohbet";
 const SEKMELER: &str = "sekmeler";
@@ -39,7 +40,8 @@ const SEKME_PAYI: f32 = 52.0;
 const SEKME_ARA: f32 = 2.0;
 /// Terminalin çevresindeki ve bölmelerin arasındaki boşluk.
 const BOSLUK: f32 = 2.0;
-const SANS: Font = Font::with_name("IBM Plex Sans");
+/// Yan kartların pencere kenarından ve ortadan uzaklığı.
+const KENAR: f32 = 8.0;
 const PUNTO: f32 = 13.5;
 
 struct Acik {
@@ -182,7 +184,7 @@ pub fn calistir(secenek: Secenek) -> iced::Result {
             },
         )
     })
-    .default_font(SANS)
+    .default_font(tema::SANS)
     .window(window::Settings {
         size: boyut.into(),
         min_size: Some(iced::Size::new(640.0, 400.0)),
@@ -193,7 +195,7 @@ pub fn calistir(secenek: Secenek) -> iced::Result {
         },
         ..Default::default()
     });
-    for f in PLEX {
+    for f in YAZILAR {
         app = app.font(f);
     }
     app.run()
@@ -769,26 +771,33 @@ impl Pencere {
         }
         let orta = column![self.sekme_cubugu(&adlar), govde]
             .push(self.uyari.as_ref().map(|(m, _, _)| {
-                container(text(m).size(13)).padding([8, 14]).width(Fill).style(|_| {
-                    container::Style::default().background(tema::KADEME_UST).color(tema::METIN)
-                })
+                container(container(text(m).size(13)).padding([9, 16]).width(Fill).style(|_| tema::kutu()))
+                    .padding(iced::Padding { top: 4.0, ..iced::Padding::from(BOSLUK) })
             }))
             .width(Fill);
-        let panel = |e, en: f32| container(e).width(en).height(Fill).style(|_| tema::PANEL.into());
-        column![
+        // Terminal tarafında yalnızca onun kendi boşluğu kalır.
+        let panel = |e, en: f32, sol: bool| {
+            let (left, right) = if sol { (KENAR, BOSLUK) } else { (BOSLUK, KENAR) };
+            container(
+                container(e).width(Fill).height(Fill).padding(1).clip(true).style(|_| tema::cam(tema::KART)),
+            )
+            .width(en)
+            .padding(iced::Padding { top: BOSLUK, right, bottom: BOSLUK, left })
+        };
+        let icerik = column![
             serit::serit(&self.kullanim, diger_ajan, self.genislik),
             row![]
-                .push(self.sol_var().then(|| panel(self.sol(&adlar), SOL_EN)))
+                .push(self.sol_var().then(|| panel(self.sol(&adlar), SOL_EN, true)))
                 .push(orta)
-                .push(self.sag_var().then(|| panel(self.sag(), SAG_EN))),
+                .push(self.sag_var().then(|| panel(self.sag(), SAG_EN, false))),
             self.alt_cubuk(),
-        ]
-        .into()
+        ];
+        stack![arkaplan(), icerik].into()
     }
 
     fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
         let icerik = if self.degisiklikler {
-            self.kaynak.panel(SOL_EN - 16.0, self.grafik_kok().is_some()).map(Mesaj::Kaynak)
+            self.kaynak.panel(SOL_EN - KENAR - BOSLUK - 18.0, self.grafik_kok().is_some()).map(Mesaj::Kaynak)
         } else {
             container(self.uc_listesi(adlar)).padding(8).into()
         };
@@ -939,10 +948,9 @@ impl Pencere {
             .push(simge(Simge::Saat, 12.0))
             .push(kucuk(kullanim::saat(simdi, simdi)));
         container(r)
-            .padding([0, 12])
-            .center_y(34)
+            .padding([0, 14])
+            .center_y(36)
             .width(Fill)
-            .style(|_| tema::PANEL.into())
             .into()
     }
 
@@ -1009,7 +1017,7 @@ impl Pencere {
                 Sekme::Grafik(k) => {
                     let parca = sekme_parcasi(
                         Some(renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK)),
-                        sigdir(&grafik_adi(k), en - 69.0, 13.0),
+                        sigdir(&grafik_adi(k), en - 76.0, 13.0),
                         secili,
                         Mesaj::SekmeSec(i),
                     );
@@ -1028,7 +1036,7 @@ impl Pencere {
                 let parlak = secili && no == odak;
                 let hal = self.uclar.get(&no).and_then(|a| self.hal(a));
                 let ad = adlar.get(&no).map_or("", String::as_str);
-                let yer = (en - 30.0) / s.paneller.len() as f32 - 18.0;
+                let yer = (en - 34.0) / s.paneller.len() as f32 - 18.0;
                 let ad = sigdir(ad, if hal.is_some() { yer - 15.0 } else { yer }, 13.0);
                 let m = if bolunmus { Mesaj::UcSec(no) } else { Mesaj::SekmeSec(i) };
                 r = r.push(sekme_parcasi(hal.map(nokta), ad, parlak, m));
@@ -1051,23 +1059,22 @@ impl Pencere {
             .spacing(4)
             .align_y(Alignment::Center),
         )
-        .padding(iced::Padding { top: 6.0, right: 6.0, bottom: 4.0, left: 6.0 })
+        .padding(iced::Padding { top: 2.0, right: 6.0, bottom: 6.0, left: 4.0 })
         .width(Fill)
-        .style(|_| tema::PANEL.into())
         .into()
     }
 
     fn paneller(&self) -> Element<'_, Mesaj> {
         if let Some(g) = self.grafik_kok().and_then(|k| self.kaynak.grafik(k)) {
-            return container(g.map(Mesaj::Kaynak)).padding(BOSLUK).style(|_| tema::PANEL.into()).into();
+            return container(g.map(Mesaj::Kaynak)).padding(BOSLUK).into();
         }
         let Some(s) = self.bolmeler() else {
             return container(
                 column![
-                    text("Açık terminal yok").size(16),
-                    button(text("Yeni terminal").size(13))
-                        .padding([8, 16])
-                        .style(|_, d| cerceveli_dugme(d))
+                    text("Açık terminal yok").size(26).font(tema::BASLIK),
+                    button(text("Yeni terminal").size(14).font(tema::SANS_KALIN))
+                        .padding([10, 22])
+                        .style(|_, d| ana_dugme(d))
                         .on_press(Mesaj::Yeni),
                 ]
                 .spacing(14)
@@ -1092,10 +1099,10 @@ impl Pencere {
             .into();
             // Bölünmüşken etkin olan ince çerçevesinden belli olur.
             let cerceve = Border {
-                color: if odakli { tema::SOLUK } else { tema::TEL },
-                width: if bolunmus { 1.0 } else { 0.0 },
+                color: if odakli && bolunmus { tema::SOLUK } else { tema::TEL },
+                width: 1.0,
                 // Izgara köşelere varmaz (`izgara::PAY`), taşan bir şey olmaz.
-                radius: 10.0.into(),
+                radius: tema::EKRAN.into(),
             };
             pane_grid::Content::new(
                 container(uc.map(Mesaj::Uc))
@@ -1113,7 +1120,7 @@ impl Pencere {
             hovered_split: pane_grid::Line { color: tema::TEL_PARLAK, width: 1.0 },
         })
         .on_resize(8, Mesaj::Boyutla);
-        container(izgara).padding(BOSLUK).style(|_| tema::PANEL.into()).into()
+        container(izgara).padding(BOSLUK).into()
     }
 
     fn sag(&self) -> Element<'_, Mesaj> {
@@ -1135,13 +1142,13 @@ impl Pencere {
         });
         column![
             kure,
-            container(text(self.asama.etiket()).size(14).color(tema::SOLUK_ACIK)).center_x(Fill),
+            container(asama_rozeti(self.asama)).center_x(Fill),
             scrollable(column(satirlar).spacing(10).padding([14, 14])).style(|_, d| ince_kaydirma(d)).anchor_bottom().height(Fill),
             container(
                 text_input("Arixsa'ya yazın", &self.giris)
                     .id(SOHBET)
                     .size(14)
-                    .padding([10, 12])
+                    .padding([10, 16])
                     .on_input(Mesaj::Giris)
                     .on_submit(Mesaj::Gonder)
                     .style(|_, d| {
@@ -1151,7 +1158,7 @@ impl Pencere {
                             border: Border {
                                 color: if odakli { tema::TEL_PARLAK } else { tema::TEL },
                                 width: 1.0,
-                                radius: 8.0.into(),
+                                radius: tema::HAP.into(),
                             },
                             icon: tema::SOLUK,
                             placeholder: tema::SOLUK,
@@ -1228,7 +1235,7 @@ fn kisayol(tus: &Key, fiziksel: keyboard::key::Physical, m: keyboard::Modifiers)
 }
 
 fn bolum(ad: &str) -> Element<'_, Mesaj> {
-    container(text(ad).size(12).color(tema::SOLUK)).padding([6, 10]).into()
+    container(text(ad).size(15).font(tema::BASLIK)).padding([6, 10]).into()
 }
 
 /// Durum noktası, ad ve sağda bugünkü token; altında durum ve klasör.
@@ -1241,7 +1248,7 @@ fn liste_satiri<'a>(
     let tek = |s: String, punto: u32| text(s).size(punto).wrapping(text::Wrapping::None);
     let renk = hal.filter(|h| *h != Hal::Bos).map_or(tema::SOLUK, serit::hal_rengi);
     let yer = SOL_EN
-        - 36.0
+        - 48.0
         - if hal.is_some() { 16.0 } else { 0.0 }
         - if token.is_some() { 50.0 } else { 0.0 };
     let ad = sigdir(&ad, yer, 14.0);
@@ -1291,7 +1298,7 @@ fn sekme_parcasi<'a>(
             .align_y(Alignment::Center),
     )
     .width(Fill)
-    .padding(iced::Padding { top: 7.0, right: 6.0, bottom: 7.0, left: 12.0 })
+    .padding(iced::Padding { top: 7.0, right: 6.0, bottom: 7.0, left: 15.0 })
     .style(move |_, d| yazi_dugmesi(parlak, d))
     .on_press(m)
     .into()
@@ -1307,12 +1314,14 @@ fn sekme_kutusu<'a>(
         .padding(6)
         .style(|_, d| duz_dugme(false, d))
         .on_press(kapat);
-    container(icerik.push(kapat).push(space().width(4)).align_y(Alignment::Center))
+    container(icerik.push(kapat).push(space().width(6)).align_y(Alignment::Center))
         .width(en)
         .clip(true)
         .style(move |_| container::Style {
-            background: Some(if secili { tema::KADEME_UST } else { tema::PANEL }.into()),
-            border: border::rounded(7),
+            background: secili.then_some(tema::KADEME_UST.into()),
+            border: border::rounded(tema::HAP)
+                .color(if secili { tema::TEL_PARLAK } else { iced::Color::TRANSPARENT })
+                .width(1),
             ..container::Style::default()
         })
         .into()
@@ -1396,11 +1405,7 @@ fn menu_kutusu(k: &[(String, Mesaj)]) -> Element<'_, Mesaj> {
             .into()
     };
     let kutu = container(icerik).padding(4).width(250).max_height(300).style(|_| {
-        container::Style::from(tema::KADEME).border(Border {
-            color: tema::TEL_PARLAK,
-            width: 1.0,
-            radius: 8.0.into(),
-        })
+        tema::kutu()
     });
     let zemin = container(opaque(kutu)).padding(6).align_right(Fill).align_bottom(Fill);
     opaque(mouse_area(zemin).on_press(Mesaj::Menu(None)))
@@ -1408,7 +1413,7 @@ fn menu_kutusu(k: &[(String, Mesaj)]) -> Element<'_, Mesaj> {
 
 fn hap_dugme(d: button::Status) -> button::Style {
     button::Style {
-        border: Border { color: tema::TEL_PARLAK, width: 1.0, radius: 10.0.into() },
+        border: Border { color: tema::TEL_PARLAK, width: 1.0, radius: tema::HAP.into() },
         ..duz_dugme(false, d)
     }
 }
@@ -1422,16 +1427,39 @@ pub fn duz_dugme(secili: bool, d: button::Status) -> button::Style {
             _ => None,
         },
         text_color: if secili || ustunde { tema::METIN } else { tema::SOLUK_ACIK },
-        border: border::rounded(6),
+        border: border::rounded(12),
         ..Default::default()
     }
 }
 
-fn cerceveli_dugme(d: button::Status) -> button::Style {
+/// Ekrandaki asıl iş: beyaz hap, altında hafif ışık.
+pub fn ana_dugme(d: button::Status) -> button::Style {
+    let ustunde = matches!(d, button::Status::Hovered | button::Status::Pressed);
     button::Style {
-        border: Border { color: tema::TEL_PARLAK, width: 1.0, radius: 8.0.into() },
-        ..duz_dugme(false, d)
+        background: Some(if ustunde { iced::Color::from_rgb8(0xdd, 0xdd, 0xdd) } else { iced::Color::WHITE }.into()),
+        text_color: tema::ZEMIN,
+        border: border::rounded(tema::HAP),
+        shadow: iced::Shadow {
+            color: iced::Color::WHITE.scale_alpha(0.22),
+            offset: iced::Vector::new(0.0, 3.0),
+            blur_radius: 14.0,
+        },
+        ..Default::default()
     }
+}
+
+/// Aralıklı büyük harfler; iced harf aralığı vermediği için tek tek dizilir.
+fn asama_rozeti<'a>(a: Asama) -> Element<'a, Mesaj> {
+    let harfler = a.etiket().chars().map(|c| {
+        text(c.to_string()).size(11).font(tema::MONO).color(tema::SOLUK_ACIK).into()
+    });
+    let isik = container(space()).width(7).height(7).style(|_| {
+        container::Style::from(tema::METIN).border(border::rounded(tema::HAP))
+    });
+    container(row![isik, row(harfler).spacing(2)].spacing(10).align_y(Alignment::Center))
+        .padding([6, 15])
+        .style(|_| tema::cam(tema::HAP))
+        .into()
 }
 
 async fn tokio_bekle(d: Duration) {

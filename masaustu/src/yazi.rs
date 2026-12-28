@@ -8,12 +8,14 @@ use cosmic_text::{
     fontdb,
 };
 
-pub const AILE: &str = "IBM Plex Mono";
-pub const PLEX: [&[u8]; 4] = [
-    include_bytes!("../../src/jarvis/ui/fonts/IBMPlexMono-Regular.ttf"),
-    include_bytes!("../../src/jarvis/ui/fonts/IBMPlexMono-Medium.ttf"),
-    include_bytes!("../../src/jarvis/ui/fonts/IBMPlexMono-SemiBold.ttf"),
-    include_bytes!("../../src/jarvis/ui/fonts/IBMPlexSans-Variable.ttf"),
+pub const AILE: &str = "JetBrains Mono";
+pub const YAZILAR: [&[u8]; 6] = [
+    include_bytes!("../yazitipi/JetBrainsMono-400.ttf"),
+    include_bytes!("../yazitipi/JetBrainsMono-700.ttf"),
+    include_bytes!("../yazitipi/Manrope-400.ttf"),
+    include_bytes!("../yazitipi/Manrope-500.ttf"),
+    include_bytes!("../yazitipi/Manrope-600.ttf"),
+    include_bytes!("../yazitipi/BricolageGrotesque-800.ttf"),
 ];
 
 /// Bir hücrenin fiziksel piksel ölçüsü.
@@ -46,7 +48,7 @@ pub fn yazi() -> MutexGuard<'static, Yazi> {
     static YAZI: OnceLock<Mutex<Yazi>> = OnceLock::new();
     YAZI.get_or_init(|| {
         let mut sistem = FontSystem::new();
-        for f in PLEX {
+        for f in YAZILAR {
             sistem.db_mut().load_font_source(fontdb::Source::Binary(std::sync::Arc::new(f)));
         }
         Mutex::new(Yazi { sistem, kasa: SwashCache::new(), olculer: HashMap::new() })
@@ -84,7 +86,7 @@ impl Yazi {
     fn dizgi(&mut self, metin: &str, kalin: bool, italik: bool, px: f32) -> Buffer {
         let oz = Attrs::new()
             .family(Family::Name(AILE))
-            .weight(if kalin { Weight::SEMIBOLD } else { Weight::NORMAL })
+            .weight(if kalin { Weight::BOLD } else { Weight::NORMAL })
             .style(if italik { Style::Italic } else { Style::Normal });
         let mut t = Buffer::new(&mut self.sistem, Metrics::new(px, px * 1.3));
         t.set_size(&mut self.sistem, None, None);

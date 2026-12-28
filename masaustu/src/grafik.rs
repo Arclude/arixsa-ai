@@ -10,7 +10,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{
-    Alignment, Border, Color, Element, Fill, Font, Padding, Point, Rectangle, Renderer, Size, Task,
+    Alignment, Border, Color, Element, Fill, Padding, Point, Rectangle, Renderer, Size, Task,
     Theme, border, mouse,
 };
 
@@ -19,7 +19,7 @@ use crate::kaynak::{arkada, cizgi, gorunen, harf_rengi, not};
 use crate::kullanim::{simdi, yerel};
 use crate::pencere::{duz_dugme, ince_kaydirma, kisalt, sigdir};
 use crate::simge::{Simge, dosya_simgesi, renkli};
-use crate::tema;
+use crate::tema::{self, MONO};
 
 pub const ARAMA: &str = "commit-arama";
 const LISTE: &str = "commitler";
@@ -34,7 +34,6 @@ const KENAR: f32 = 12.0;
 const EN_COK_SERIT: usize = 6;
 const TASAN_EN: f32 = 18.0;
 const KART_EN: f32 = 440.0;
-const MONO: Font = Font::with_name("IBM Plex Mono");
 
 // ---------------------------------------------------------------------- //
 // Şeritlerin yerleşimi
@@ -376,17 +375,17 @@ impl Grafik {
         let arama = text_input("Commit ara", &self.arama)
             .id(ARAMA)
             .size(13)
-            .padding([5, 10])
+            .padding([6, 14])
             .width(220)
             .on_input(Mesaj::Ara)
             .style(|_, d| {
                 let odakli = matches!(d, text_input::Status::Focused { .. });
                 text_input::Style {
-                    background: tema::PANEL.into(),
+                    background: tema::KADEME.into(),
                     border: Border {
                         color: if odakli { tema::TEL_PARLAK } else { tema::TEL },
                         width: 1.0,
-                        radius: 7.0.into(),
+                        radius: tema::HAP.into(),
                     },
                     icon: tema::SOLUK,
                     placeholder: tema::SOLUK,
@@ -397,7 +396,7 @@ impl Grafik {
         let dal = self.imza.1.as_deref().unwrap_or("dala bağlı değil");
         let baslik = row![
             renkli(Simge::Dal, 15.0, tema::SOLUK_ACIK),
-            text("Commit grafiği").size(14).wrapping(text::Wrapping::None),
+            text("Commit grafiği").size(16).font(tema::BASLIK).wrapping(text::Wrapping::None),
             container(text(kisalt(dal, 40)).size(12).color(tema::SOLUK_ACIK).wrapping(text::Wrapping::None))
                 .width(Fill)
                 .clip(true),
@@ -409,20 +408,20 @@ impl Grafik {
             responsive(|b| self.tablo(b)).into()
         } else {
             let icerik = match &self.hata {
-                Some(h) => column![text("Geçmiş okunamadı").size(14), not(h, tema::KIRMIZI), yinele()],
+                Some(h) => column![text("Geçmiş okunamadı").size(17).font(tema::BASLIK), not(h, tema::KIRMIZI), yinele()],
                 None if self.okunuyor => column![text("Okunuyor…").size(13).color(tema::SOLUK_ACIK)],
-                None => column![text("Henüz commit yok").size(14)],
+                None => column![text("Henüz commit yok").size(17).font(tema::BASLIK)],
             };
             container(icerik.spacing(8).align_x(Alignment::Center)).center(Fill).into()
         };
-        container(column![container(baslik).padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 12.0 }), cizgi(), govde])
+        container(column![container(baslik).padding(Padding { top: 8.0, right: 10.0, bottom: 8.0, left: 16.0 }), cizgi(), govde])
             .padding(1)
             .width(Fill)
             .height(Fill)
             .style(|_| {
                 container::Style::default()
                     .background(tema::ZEMIN)
-                    .border(border::rounded(10).color(tema::TEL).width(1))
+                    .border(border::rounded(tema::EKRAN).color(tema::TEL).width(1))
             })
             .into()
     }
@@ -564,8 +563,8 @@ impl Grafik {
             row![
                 container(text(c.kisa().to_owned()).size(12).font(MONO).color(tema::SOLUK_ACIK))
                     .padding([2, 6])
-                    .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(5))),
-                text(c.baslik.clone()).size(14).width(Fill),
+                    .style(|_| container::Style::from(tema::KADEME_UST).border(border::rounded(tema::HAP))),
+                text(c.baslik.clone()).size(14).font(tema::SANS_KALIN).width(Fill),
             ]
             .spacing(8),
             text(kimlik).size(12).color(tema::SOLUK_ACIK),
@@ -609,10 +608,7 @@ impl Grafik {
             .width(en)
             .max_height(boy)
             .clip(true)
-            .style(|_| {
-                container::Style::from(tema::KADEME)
-                    .border(border::rounded(10).color(tema::TEL_PARLAK).width(1))
-            });
+            .style(|_| tema::kutu());
         let dis = container(opaque(kart)).width(Fill).height(Fill);
         if altta {
             dis.padding(Padding { top: (ust + SATIR + 4.0).max(0.0), left: sol, ..Padding::ZERO }).into()
@@ -745,8 +741,8 @@ fn adlar(ham: &str) -> Vec<(String, bool)> {
 fn etiket_kutusu<'a>(ad: String, bas: bool) -> Element<'a, Mesaj> {
     let (zemin, yazi) = if bas { (tema::METIN, tema::ZEMIN) } else { (tema::KADEME_UST, tema::METIN) };
     container(text(ad).size(11).color(yazi).wrapping(text::Wrapping::None))
-        .padding([1, 6])
-        .style(move |_| container::Style::from(zemin).border(border::rounded(5).color(tema::TEL_PARLAK).width(1)))
+        .padding([1, 8])
+        .style(move |_| container::Style::from(zemin).border(border::rounded(tema::HAP).color(tema::TEL_PARLAK).width(1)))
         .into()
 }
 
@@ -759,7 +755,7 @@ fn bas_harfler<'a>(c: &Commit) -> Element<'a, Mesaj> {
     let zemin = renk(R[(h % 8) as usize]);
     container(text(harfler(&c.yazan)).size(10).color(tema::ZEMIN))
         .center(18)
-        .style(move |_| container::Style::from(zemin).border(border::rounded(4)))
+        .style(move |_| container::Style::from(zemin).border(border::rounded(9)))
         .into()
 }
 

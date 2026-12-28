@@ -1,6 +1,7 @@
 //! Arixsa masaüstü: solda ajanlar ve terminaller, ortada terminal, sağda Arixsa.
 
 mod altcubuk;
+mod arkaplan;
 mod git;
 mod gorunum;
 mod grafik;
