@@ -1355,3 +1355,14 @@ gerçek bir kişinin sesi değil. Yapımcı eğitim verisinin kaynağını yazm�
 - Yabancı adlar okunuşuyla verilir (`canora.py`, `_OKUNUS`); yoksa "Firefox" anlaşılmıyor.
 - `espeak-ng` programı gerekmez, Piper paketindeki motor kullanılır. Bu yüzden `piper-tts` hâlâ gerekli.
 - Ses ayarlar penceresinden değişir; süren tur eski sesle biter.
+
+## K-058 — Motorun belleği: ses havuzu, Whisper kopyası, kalıcı gömme modeli
+
+- **Kadın sesi:** ONNX'in bellek havuzu kapatıldı. Havuz en uzun cümlenin alanını hiç bırakmıyordu:
+  konuştuktan sonra 733 → 329 MB, üretme hızı aynı.
+- **Whisper:** Karttan indikten sonra `[stt] yerel_sil_s` (600 sn) daha konuşulmazsa RAM kopyası da
+  silinir; yaklaşık 785 MB boşalır. Bedeli, uzun sessizlikten sonraki ilk komutta modelin 0,1 sn yerine
+  1,5–2,6 sn'de yüklenmesi. Yükleme uyandırma duyulunca başlar.
+- **Komut tanıma modeli** `~/.cache/jarvis/gomme` altında. Önceden `/tmp`'deydi ve her yeniden
+  başlatmada iniyordu: hazır olması 29,8 → 3,2 sn.
+- **Rust'a geçirilmedi:** Belleğin çoğu Python'un değil modellerin; aynı modeller yine yüklenirdi.

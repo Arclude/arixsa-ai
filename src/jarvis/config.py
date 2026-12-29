@@ -134,6 +134,9 @@ class SttCfg(BaseModel):
     # Son kullanımdan bu kadar sonra model karttan RAM'e alınır; uyandırma
     # duyulunca geri yüklenir (K-037). 0 = hep kartta. Yalnızca CUDA'da etkili.
     yerel_bosalt_s: float = Field(30.0, ge=0)
+    # RAM'e alındıktan bu kadar sonra o kopya da silinir; sonraki komutta model
+    # diskten yüklenir (K-058). 0 = kopya hep RAM'de kalır.
+    yerel_sil_s: float = Field(600.0, ge=0)
 
     @field_validator("provider")
     @classmethod

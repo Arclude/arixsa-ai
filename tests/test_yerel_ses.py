@@ -109,9 +109,12 @@ class SahteCekirdek:
         self.device = device
         self.model_is_loaded = True
         self.bosaltmalar = 0
+        self.ram_kopyasi = False
 
     def unload_model(self, to_cpu=False):
-        assert to_cpu  # RAM kopyası olmadan geri yükleme diske iner
+        # Kopya yalnızca RAM'e alındıktan sonra silinir; karttan doğrudan atılmaz.
+        assert to_cpu or not self.model_is_loaded
+        self.ram_kopyasi = to_cpu
         self.model_is_loaded = False
         self.bosaltmalar += 1
 
@@ -236,6 +239,37 @@ def test_kilidi_beklerken_iptal_edilen_sayac_bosaltmaz(kart):
     YerelModel.uyandir(_kart_cfg(60))
     YerelModel._sure_doldu(eski)
     assert model.model.model_is_loaded
+
+
+@pytest.mark.asyncio
+async def test_uzun_bostalikta_ram_kopyasi_da_silinir(kart):
+    cfg = _kart_cfg(0.02).model_copy(update={"yerel_sil_s": 0.1})
+    cekirdek = YerelModel.uyandir(cfg).model
+    assert _bekle(lambda: cekirdek.ram_kopyasi)
+    assert _bekle(lambda: not cekirdek.ram_kopyasi)
+    assert not cekirdek.model_is_loaded
+
+    assert await _tur(cfg) == "large-v3-turbo"
+    assert len(SahteWhisper.kurulanlar) == 1
+
+
+def test_silme_beklerken_baslayan_tur_modeli_korur(kart):
+    cfg = _kart_cfg(0.02)
+    cekirdek = YerelModel.uyandir(cfg).model
+    assert _bekle(lambda: cekirdek.ram_kopyasi and YerelModel._sayac is not None)
+    eski = YerelModel._sayac
+    YerelModel.uyandir(_kart_cfg(60))
+    YerelModel._kopyayi_sil(eski)
+    assert cekirdek.model_is_loaded
+
+
+def test_silme_kapaliyken_ram_kopyasi_kalir(kart):
+    cfg = _kart_cfg(0.02).model_copy(update={"yerel_sil_s": 0})
+    cekirdek = YerelModel.uyandir(cfg).model
+    assert _bekle(lambda: not cekirdek.model_is_loaded)
+    with YerelModel.kilit:
+        assert YerelModel._sayac is None
+    assert cekirdek.ram_kopyasi
 
 
 def test_sifir_sure_ve_cpu_hic_bosaltmaz(kart):

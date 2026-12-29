@@ -29,6 +29,8 @@ from .turkce_sayi import sayiya_cevir
 
 log = logging.getLogger("jarvis.brain.intents")
 
+_GOMME_ONBELLEK = Path.home() / ".cache" / "jarvis" / "gomme"
+
 
 @dataclass
 class Niyet:
@@ -159,7 +161,10 @@ class NiyetEslestirici:
             return
 
         try:
-            self._model = TextEmbedding(self._cfg.embedding_model)
+            # Varsayılan yer /tmp: her yeniden başlatmada silinip baştan iniyordu.
+            self._model = TextEmbedding(
+                self._cfg.embedding_model, cache_dir=str(_GOMME_ONBELLEK)
+            )
             K = np.array(list(self._model.embed(ifadeler)), dtype=np.float32)
             self._K = K / np.linalg.norm(K, axis=1, keepdims=True)
             log.info(

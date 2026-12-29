@@ -22,6 +22,7 @@ saniyeler sürer; tur başına yeniden yüklenirse her komut o kadar gecikir.
 
 **Boştayken ekran kartını bırakır.** `yerel_bosalt_s` boyunca konuşulmazsa
 model RAM'e alınır, yeni tur başlarken geri yüklenir (docs/kararlar.md K-037).
+`yerel_sil_s` daha geçerse RAM kopyası da silinir; sonraki tur diskten yükler (K-058).
 
 **`initial_prompt` = Deepgram'in keyterm'ü.** Onsuz "Firefox'u aç" →
 "File Fox'u aç", "Jarvis" → "Cervis" çıkıyordu; `[stt] keyterms` listesi
@@ -301,10 +302,16 @@ class YerelModel:
             cls._sayaci_durdur()
             if cfg.yerel_bosalt_s <= 0 or not cls._kart_modeli(cls._model):
                 return
-            sayac = threading.Timer(cfg.yerel_bosalt_s, lambda: cls._sure_doldu(sayac))
-            sayac.daemon = True
-            cls._sayac = sayac
-            sayac.start()
+            cls._sayac_baslat(
+                cfg.yerel_bosalt_s, lambda sayac: cls._sure_doldu(sayac, cfg.yerel_sil_s)
+            )
+
+    @classmethod
+    def _sayac_baslat(cls, sure: float, is_) -> None:
+        sayac = threading.Timer(sure, lambda: is_(sayac))
+        sayac.daemon = True
+        cls._sayac = sayac
+        sayac.start()
 
     @classmethod
     def _sayaci_durdur(cls) -> None:
@@ -313,7 +320,7 @@ class YerelModel:
             cls._sayac = None
 
     @classmethod
-    def _sure_doldu(cls, sayac: threading.Timer) -> None:
+    def _sure_doldu(cls, sayac: threading.Timer, sil_s: float = 0) -> None:
         with cls.kilit:
             # Kilidi beklerken yeni tur başlamış olabilir; `cancel()` çalışmaya
             # başlamış sayacı durdurmaz.
@@ -326,7 +333,23 @@ class YerelModel:
                 log.exception("Whisper karttan alınamadı")
             else:
                 log.info("Whisper boşta — ekran kartı belleği bırakıldı")
+                if sil_s > 0:
+                    cls._sayac_baslat(sil_s, cls._kopyayi_sil)
         # Kilidin dışında: o sırada gelen "Hey Arixsa" bunu beklemesin.
+        bellek.geri_ver()
+
+    @classmethod
+    def _kopyayi_sil(cls, sayac: threading.Timer) -> None:
+        with cls.kilit:
+            if cls._sayac is not sayac:  # beklerken yeni tur başladı
+                return
+            cls._sayac = None
+            try:
+                cls._model.model.unload_model(to_cpu=False)
+            except Exception:  # noqa: BLE001 — silinemezse kopya RAM'de kalır
+                log.exception("Whisper'ın RAM kopyası silinemedi")
+            else:
+                log.info("Whisper uzun süredir boşta — RAM kopyası silindi")
         bellek.geri_ver()
 
     @staticmethod

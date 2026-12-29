@@ -153,6 +153,8 @@ class CanoraTTS:
             secenek = ort.SessionOptions()
             secenek.intra_op_num_threads = _IS_PARCACIGI
             secenek.log_severity_level = 3  # açılışta onlarca zararsız uyarı basıyor
+            # Havuz en uzun cümlenin alanını hiç bırakmıyor: 733 MB yerine 329 MB, hız aynı.
+            secenek.enable_cpu_mem_arena = False
             oturum = ort.InferenceSession(
                 str(self._dizin / "model_fp16.onnx"), secenek,
                 providers=["CPUExecutionProvider"],
