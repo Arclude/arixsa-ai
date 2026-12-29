@@ -24,6 +24,7 @@ from .audio.capture import AudioCapture, AyriDinleme
 from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
 from .audio.wake import WakeWordDetector
+from .audio.yanki import eksik_dugum
 from .brain import BrainError, beyin_olustur
 from .brain.router import Router, yalniz_cagri, yarim_mi
 from .config import Config
@@ -115,6 +116,7 @@ class Jarvis:
         # Cevabın ortasında söz kesildi: kullanıcı ŞU AN konuşuyor.
         self._sozu_kesildi = False
         self._kesme_vad: SpeechEndpointer | None = None
+        self._yanki_uyarildi = False
         # Beklenmeyen görevler (bip gibi). Referans tutulmazsa asyncio görevi
         # çöpe atabiliyor; bitince kendiliğinden düşer.
         self._arka_gorevler: set[asyncio.Task] = set()
@@ -902,6 +904,15 @@ class Jarvis:
         self._kesme_vad = None
         if await player.ilk_ses_bekle() is None:
             return  # hiç ses çıkmadı: kesilecek bir şey yok
+        # Her cevapta sorulur (~10 ms): PipeWire yeniden başlayınca düğüm gidebilir.
+        if eksik := await asyncio.to_thread(eksik_dugum, self._cfg.audio):
+            if not self._yanki_uyarildi:
+                self._yanki_uyarildi = True
+                log.warning(
+                    "Yankı bastırma yok ('%s') — cevap verirken dinlemiyorum "
+                    "(docs/ses-yankisi.md)", eksik,
+                )
+            return
         mic.resume()  # duraklamış olduğu için preroll da temizlenir
 
         vad = self._kesme_vad = SpeechEndpointer(self._cfg.vad, self._cfg.audio)

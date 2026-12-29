@@ -5,7 +5,7 @@ Ama hoparlörden çıkan ses mikrofona geri dönüyor: JARVIS kendi sesini
 "kullanıcı konuşuyor" sanıp **kendi kendini keser**. Yankı bastırma bu yüzden
 barge-in'in süsü değil, ön koşulu.
 
-`[vad] barge_in = true` yapmadan önce buradaki kurulum yapılmalı.
+`[vad] barge_in = true` olsa da düğümler çalışmıyorsa Arixsa cevap verirken dinlemez (K-061).
 
 ## Ne kuruluyor
 

@@ -56,10 +56,10 @@ To uninstall, run `./arixsa-linux-x86_64/kur.sh --kaldir`. Your settings and not
 Arixsa is developed on CachyOS with KDE Plasma on Wayland. Some window and keyboard commands may
 not work on other desktops.
 
-> **Does Arixsa interrupt itself while speaking?** It listens while it talks so that you can cut
-> in, and without echo cancellation it can hear its own voice. Turn off **Siz konuşunca sussun**
-> ("Stop when I speak") in the settings, use headphones, or set up echo cancellation with
-> [`scripts/setup-echo-cancel.sh`](scripts/setup-echo-cancel.sh) from this repository.
+> **Interrupting Arixsa while it speaks** needs echo cancellation; without it Arixsa would hear its
+> own voice, so it doesn't listen until the answer ends. To enable it, run
+> [`scripts/setup-echo-cancel.sh`](scripts/setup-echo-cancel.sh) from this repository. (v0.1.0
+> doesn't check this and may interrupt itself: turn off **Siz konuşunca sussun** in the settings.)
 
 The steps below are for installing from source.
 
