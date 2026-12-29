@@ -1403,3 +1403,20 @@ makinede var. Düğüm yoksa PulseAudio hata vermeden varsayılan mikrofonu aç�
 kendi sesini duyup sözünü kesebiliyor. Artık her cevapta düğümlere bakılır (`audio/yanki.py`); biri
 eksikse mikrofon cevap boyunca kapalı kalır ve günlüğe bir kez yazılır. Kulaklıkla yankı bastırmasız
 kullanmak için `[audio] pulse_source` ve `pulse_sink` boş bırakılır.
+
+## K-062 — Yankı bastırma kendiliğinden yüklenir
+
+K-061 sorunu gizliyordu: yeni kurulan bilgisayarda söz kesme hep kapalı kalıyordu. Artık ses döngüsü
+açılmadan düğümler yoksa `pactl load-module module-echo-cancel` ile yüklenir, motor kapanırken
+kaldırılır. sudo ve PipeWire'ı yeniden başlatmak gerekmez, varsayılan cihazlar değişmez.
+`setup-echo-cancel.sh` ile kurulmuşsa dokunulmaz. Yüklenemezse K-061 geçerlidir.
+
+- Ubuntu 22.04, 24.04 ve Fedora 45 kapsayıcılarında ek ayarsız yüklendi; CI her seferinde dener.
+- Ölçüm, sanal hoparlör ve mikrofonla (yankı → Arixsa'nın sesi, kullanıcı 5. saniyede giriyor):
+
+| yankı, kullanıcıya göre | bastırma yok | bastırma var |
+|---|---|---|
+| 0 dB (eşit ses) | kendini keser | modül yeniyken bir kez kendini kesti |
+| −6 / −12 / −20 dB | kendini keser | kesmez, kullanıcıyı ~0,3 sn'de duyar |
+
+Gerçek hoparlör ve odayla ölçülmedi.

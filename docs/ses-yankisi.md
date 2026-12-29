@@ -19,6 +19,11 @@ PipeWire'ın `libpipewire-module-echo-cancel` modülü iki sanal düğüm açar:
 Sistemin varsayılan cihazları **değişmez** — Spotify, tarayıcı vb. eskisi gibi
 çalışır. Yalnızca JARVIS süreci bu düğümleri kullanır.
 
+## Kendiliğinden yükleme
+
+Düğümler yoksa Arixsa açılırken modülü `pactl` ile kendisi yükler, kapanırken kaldırır
+(`src/jarvis/audio/yanki.py`, K-062). Aşağıdaki kurulum isteğe bağlıdır: düğümleri kalıcı yapar.
+
 ## Kurulum
 
 Yapılandırma dosyası kullanıcı seviyesinde, `sudo` gerekmez:

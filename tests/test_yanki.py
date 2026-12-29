@@ -1,4 +1,4 @@
-"""Yankı bastırma yoksa Arixsa kendi sesini dinlemez (K-061)."""
+"""Yankı bastırma kendiliğinden yüklenir; olmazsa Arixsa kendi sesini dinlemez (K-061, K-062)."""
 
 from __future__ import annotations
 
@@ -78,3 +78,66 @@ async def test_yanki_bastirma_yoksa_mikrofon_acilmaz(monkeypatch, caplog, eksik)
             await j._kesme_bekle(mic, Hoparlor(), kesildi)
     assert mic.acildi is kesildi.is_set() is (eksik is None)
     assert caplog.text.count("Yankı bastırma yok") == (0 if eksik is None else 1)
+
+
+class Pactl:
+    """`load-module` çağrılınca düğümleri ortaya çıkaran sahte pactl."""
+
+    def __init__(self, *, var=False, kod=0, gorunur=True):
+        self.var, self.kod, self.gorunur = var, kod, gorunur
+        self.cagrilar: list[str] = []
+
+    def __call__(self, args, **k):
+        self.cagrilar.append(args[1])
+        cikti = ""
+        if args[1] == "load-module" and self.kod == 0:
+            self.var, cikti = self.gorunur, "536870916\n"
+        elif args[1] == "unload-module":
+            assert args[2] == "536870916"
+            self.var = False
+        elif args[1] == "list" and self.var:
+            cikti = MIK + HOP
+        return subprocess.CompletedProcess(args, self.kod, cikti, "olmadı")
+
+
+def test_dugum_yoksa_yuklenir_ve_kaldirilir(monkeypatch):
+    monkeypatch.setattr(yanki.subprocess, "run", Pactl())
+    no = yanki.yukle(CFG)
+    assert no == "536870916"
+    assert yanki.eksik_dugum(CFG) is None
+    yanki.kaldir(no)
+    assert yanki.eksik_dugum(CFG) == "yankisiz"
+
+
+@pytest.mark.parametrize("cfg", [CFG, AudioCfg()])
+def test_kuruluysa_ya_da_istenmemisse_yuklenmez(monkeypatch, cfg):
+    p = Pactl(var=True)
+    monkeypatch.setattr(yanki.subprocess, "run", p)
+    assert yanki.yukle(cfg) is None
+    assert "load-module" not in p.cagrilar
+
+
+def test_yuklenemezse_none(monkeypatch):
+    monkeypatch.setattr(yanki.subprocess, "run", Pactl(kod=1))
+    assert yanki.yukle(CFG) is None
+
+
+def test_dugum_gorunmezse_modul_geri_kaldirilir(monkeypatch):
+    p = Pactl(gorunur=False)
+    monkeypatch.setattr(yanki.subprocess, "run", p)
+    saat = iter(range(100))
+    monkeypatch.setattr(yanki.time, "monotonic", lambda: next(saat))
+    assert yanki.yukle(CFG) is None
+    assert p.cagrilar[-1] == "unload-module"
+
+
+async def test_kapanirken_yalniz_kendi_yukledigini_kaldirir(monkeypatch):
+    kaldirilan = []
+    monkeypatch.setattr(modul, "yanki_kaldir", kaldirilan.append)
+    j = modul.Jarvis(load_config())
+    await j._kapat()
+    assert kaldirilan == []
+    j._yanki_modulu = "7"
+    await j._kapat()
+    await j._kapat()
+    assert kaldirilan == ["7"]

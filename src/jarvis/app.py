@@ -25,6 +25,8 @@ from .audio.player import StreamPlayer, beep
 from .audio.vad import Durum, SpeechEndpointer
 from .audio.wake import WakeWordDetector
 from .audio.yanki import eksik_dugum
+from .audio.yanki import kaldir as yanki_kaldir
+from .audio.yanki import yukle as yanki_yukle
 from .brain import BrainError, beyin_olustur
 from .brain.router import Router, yalniz_cagri, yarim_mi
 from .config import Config
@@ -117,6 +119,7 @@ class Jarvis:
         self._sozu_kesildi = False
         self._kesme_vad: SpeechEndpointer | None = None
         self._yanki_uyarildi = False
+        self._yanki_modulu: str | None = None
         # Beklenmeyen görevler (bip gibi). Referans tutulmazsa asyncio görevi
         # çöpe atabiliyor; bitince kendiliğinden düşer.
         self._arka_gorevler: set[asyncio.Task] = set()
@@ -280,6 +283,9 @@ class Jarvis:
             await beyin.aclose()
         # Beyinden SONRA: kapanırken araç çağrısı sürüyor olmasın.
         await self._mcp.kapat()
+        if self._yanki_modulu is not None:
+            modul, self._yanki_modulu = self._yanki_modulu, None
+            await asyncio.to_thread(yanki_kaldir, modul)
 
     # ----------------------------------------------------------------- #
     # Arayüz denetimi (GUI → çekirdek)
@@ -608,6 +614,8 @@ class Jarvis:
         return self._dinleme_acik and time.monotonic() < self._devam_bitis
 
     async def _ses_dongusu(self) -> int:
+        # Hiçbir ses akışı açılmadan: açık akış sonradan gelen düğüme geçmez.
+        self._yanki_modulu = await asyncio.to_thread(yanki_yukle, self._cfg.audio)
         # ~0,9 sn sürüyor; ayrı iş parçacığında, yoksa pencere açılışta donuyor.
         wake = await asyncio.to_thread(WakeWordDetector, self._cfg.wake)
         endpointer = SpeechEndpointer(self._cfg.vad, self._cfg.audio)

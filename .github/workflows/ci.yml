@@ -87,7 +87,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arixsa-linux-x86_64
-      - run: sudo apt-get update && sudo apt-get install -y libportaudio2
+      - run: sudo apt-get update && sudo apt-get install -y libportaudio2 pipewire pipewire-pulse wireplumber pulseaudio-utils
       - run: sha256sum -c arixsa-linux-x86_64.tar.gz.sha256
       - run: tar xzf arixsa-linux-x86_64.tar.gz && ./arixsa-linux-x86_64/kur.sh
       - name: Depo olmadan çalışıyor mu
@@ -106,3 +106,21 @@ jobs:
           ses = asyncio.run(tts_olustur(cfg).synthesize("Merhaba, saat 14:30."))
           assert len(ses) > cfg.tts.sample_rate, len(ses)
           PY
+      - name: Yankı bastırma kendiliğinden yükleniyor mu
+        timeout-minutes: 3
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          pipewire & sleep 1
+          wireplumber & pipewire-pulse & sleep 3
+          pactl load-module module-null-sink sink_name=hoparlor
+          "$(uv tool dir)/jarvis/bin/python" - <<'PY'
+          from jarvis.audio.yanki import eksik_dugum, kaldir, yukle
+          from jarvis.config import load_config
+          cfg = load_config().audio
+          assert eksik_dugum(cfg)
+          no = yukle(cfg)
+          assert no and eksik_dugum(cfg) is None, no
+          kaldir(no)
+          assert eksik_dugum(cfg)
+          PY
+          kill $(jobs -p) || true

@@ -69,7 +69,7 @@ AYARLAR = (
     ),
     Ayar(
         "vad.barge_in", "Dinleme", "Siz konuşunca sussun",
-        "Cevap verirken konuşmaya başlarsanız durur ve sizi dinler. Yankı bastırma ister.",
+        "Cevap verirken konuşmaya başlarsanız durur ve sizi dinler.",
     ),
     Ayar(
         "wake.beep_on_wake", "Dinleme", "Uyanma sesi",
