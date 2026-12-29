@@ -42,10 +42,9 @@ sudo gerekmez. Kurulum Python paketlerini ve sesi, ilk açılış konuşma tanı
 CachyOS / KDE Plasma / Wayland'da geliştirildi; öteki masaüstlerinde pencere ve tuş
 komutlarının bir kısmı çalışmayabilir. Kaldırmak: `./arixsa-linux-x86_64/kur.sh --kaldir`.
 
-> **Arixsa konuşurken araya girmek** yankı bastırma ister; o yoksa Arixsa kendi sesini duyacağı için
-> cevap bitene kadar dinlemez. Açmak için bu depodaki
-> [`scripts/setup-echo-cancel.sh`](scripts/setup-echo-cancel.sh) betiğini çalıştır. (v0.1.0 bunu
-> denetlemez, kendi sözünü kesebilir: ayarlardan **Siz konuşunca sussun**u kapat.)
+> **Arixsa konuşurken araya girmek** yankı bastırma ister, yoksa kendi sesini duyar. Arixsa bunu
+> açılırken kendisi yükler. `pactl` komutu gerekir: Arch'ta `libpulse`, Debian, Ubuntu ve Fedora'da
+> `pulseaudio-utils`. O yoksa cevap bitene kadar dinlemez. Durumu `jarvis --check` gösterir.
 
 Aşağısı kaynaktan kurmak içindir.
 

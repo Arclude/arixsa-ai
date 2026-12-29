@@ -56,10 +56,10 @@ To uninstall, run `./arixsa-linux-x86_64/kur.sh --kaldir`. Your settings and not
 Arixsa is developed on CachyOS with KDE Plasma on Wayland. Some window and keyboard commands may
 not work on other desktops.
 
-> **Interrupting Arixsa while it speaks** needs echo cancellation; without it Arixsa would hear its
-> own voice, so it doesn't listen until the answer ends. To enable it, run
-> [`scripts/setup-echo-cancel.sh`](scripts/setup-echo-cancel.sh) from this repository. (v0.1.0
-> doesn't check this and may interrupt itself: turn off **Siz konuşunca sussun** in the settings.)
+> **Interrupting Arixsa while it speaks** needs echo cancellation, so that it doesn't hear its own
+> voice. Arixsa loads it by itself when it starts. This needs the `pactl` command: `libpulse` on
+> Arch, `pulseaudio-utils` on Debian, Ubuntu and Fedora. Without it, Arixsa doesn't listen until
+> the answer ends. `jarvis --check` shows whether it works.
 
 The steps below are for installing from source.
 

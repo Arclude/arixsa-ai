@@ -308,7 +308,7 @@ def _barge_in_kontrolu(cfg) -> Sonuc | None:
     if not cfg.vad.barge_in:
         return None
 
-    from .audio.yanki import eksik_dugum
+    from .audio.yanki import eksik_dugum, kaldir, yukle
 
     hedef = cfg.audio.pulse_source
     if not hedef:
@@ -316,10 +316,15 @@ def _barge_in_kontrolu(cfg) -> Sonuc | None:
             "uyarı", "Barge-in", "açık ama yankısız mikrofon seçilmemiş",
             "config/jarvis.toml → [audio] pulse_source (docs/ses-yankisi.md)",
         )
-    if eksik := eksik_dugum(cfg.audio):
+    # Motor kapalıysa düğümler de yoktur; açılınca yüklenebilecek mi diye denenir.
+    if modul := yukle(cfg.audio):
+        kaldir(modul)
+    elif eksik := eksik_dugum(cfg.audio):
         return Sonuc(
-            "uyarı", "Barge-in", f"kapalı — yankı bastırma yok ('{eksik}')",
-            "https://github.com/Arclude/arixsa-ai/blob/main/docs/ses-yankisi.md",
+            "uyarı", "Barge-in", f"kapalı — yankı bastırma yüklenemedi ('{eksik}')",
+            "https://github.com/Arclude/arixsa-ai/blob/main/docs/ses-yankisi.md"
+            if _komut_var("pactl")
+            else "pactl gerekli: pacman -S libpulse · apt/dnf install pulseaudio-utils",
         )
     return Sonuc("ok", "Barge-in", f"açık · {hedef} ({cfg.vad.barge_in_cerceve} çerçeve)")
 
