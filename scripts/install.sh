@@ -6,10 +6,21 @@
 #   ./scripts/install.sh            kur (projenin .venv'i: depodaki değişiklikler anında geçerli)
 #   ./scripts/install.sh --sabit    kur (kopyalayarak: depo taşınsa/silinse de çalışır)
 #   ./scripts/install.sh --kaldir   kaldır
+#
+# İndirilen pakette bu dosya `kur.sh` adıyla durur: pencere derlenmiş, motor wheel olarak
+# gelir, `cargo` gerekmez ve kurulum hep `--sabit` gibidir (scripts/paketle.sh).
 
 set -euo pipefail
 
-KOK="$(cd "$(dirname "$0")/.." && pwd)"
+BURASI="$(cd "$(dirname "$0")" && pwd)"
+if [[ -x "$BURASI/bin/arixsa" ]]; then
+  PAKET=1 KOK="$BURASI" SIMGE_KAYNAK="$BURASI/simgeler" SERVIS="$BURASI/arixsa.service"
+else
+  PAKET="" KOK="$(cd "$BURASI/.." && pwd)"
+  SIMGE_KAYNAK="$KOK/masaustu/simgeler/menu" SERVIS="$KOK/scripts/arixsa.service"
+fi
+SABIT=""
+if [[ -n "$PAKET" || "${1:-}" == "--sabit" ]]; then SABIT=1; fi
 UYGULAMALAR="$HOME/.local/share/applications"
 SIMGELER="$HOME/.local/share/icons/hicolor"
 MASAUSTU="$UYGULAMALAR/arixsa.desktop"
@@ -52,13 +63,20 @@ if [[ "${1:-}" == "--kaldir" ]]; then
 fi
 
 if ! command -v uv &>/dev/null; then
-  kırmızı "uv bulunamadı. Kurulum: sudo pacman -S uv"
+  kırmızı "uv bulunamadı. Kurulum: https://docs.astral.sh/uv/getting-started/installation/"
+  sarı "  Arch / CachyOS: sudo pacman -S uv"
   exit 1
 fi
 
 export PATH="$PATH:$HOME/.cargo/bin"
-if ! command -v cargo &>/dev/null; then
+if [[ -z "$PAKET" ]] && ! command -v cargo &>/dev/null; then
   kırmızı "cargo bulunamadı (pencereyi derlemek için). Kurulum: https://rustup.rs"
+  exit 1
+fi
+
+if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p; } | grep -q 'libportaudio\.so\.2'; then
+  kırmızı "PortAudio bulunamadı (mikrofon ve ses için)."
+  sarı "  Arch: sudo pacman -S portaudio · Debian/Ubuntu: sudo apt install libportaudio2 · Fedora: sudo dnf install portaudio"
   exit 1
 fi
 
@@ -70,11 +88,18 @@ if command -v nvidia-smi >/dev/null 2>&1; then
 fi
 
 # --------------------------------------------------------------------------- #
-if [[ "${1:-}" == "--sabit" ]]; then
+if [[ -n "$SABIT" ]]; then
   başlık "1/4  Ses motoru kuruluyor  (sabit — depo taşınsa da çalışır, değişiklik için yeniden kur)"
   # Ayrı bir uv tool ortamı: `uv sync` bunu GÜNCELLEMEZ, eklentileri burada ver.
   EKLER_VIRGUL="$(printf '%s\n' "${EKLER[@]}" | grep -v -- --extra | paste -sd,)"
-  uv tool install --force "$KOK[$EKLER_VIRGUL]"
+  if [[ -n "$PAKET" ]]; then
+    # Sürümler CI'da sınananlarla aynı olsun.
+    TEKER=("$KOK"/jarvis-*.whl)
+    uv tool install --force --python 3.11 --constraints "$KOK/kisitlar.txt" \
+      "jarvis[$EKLER_VIRGUL] @ file://${TEKER[0]}"
+  else
+    uv tool install --force "$KOK[$EKLER_VIRGUL]"
+  fi
 else
   başlık "1/4  Ses motoru kuruluyor  (düzenlenebilir — projenin .venv'i kullanılır)"
   # Varsayılan: menü kısayolu projenin KENDİ .venv'ini kullanır. Eskiden ayrı bir
@@ -93,7 +118,7 @@ else
 fi
 
 # Arixsa'nın sesi (~84 MB, bir kez iner). İnternet yoksa kurulum sürsün.
-if [[ "${1:-}" == "--sabit" ]]; then
+if [[ -n "$SABIT" ]]; then
   SES_PY="$(uv tool dir)/jarvis/bin/python"
 else
   SES_PY="$KOK/.venv/bin/python"
@@ -102,9 +127,13 @@ fi
 
 CALISTIR="$HOME/.local/bin/arixsa"
 
-başlık "2/4  Pencere derleniyor"
-(cd "$KOK/masaustu" && cargo build --release)
-if [[ "${1:-}" == "--sabit" ]]; then
+başlık "2/4  Pencere"
+[[ -n "$PAKET" ]] || (cd "$KOK/masaustu" && cargo build --release)
+if [[ -n "$PAKET" ]]; then
+  rm -f "$CALISTIR"
+  install -Dm 755 "$KOK/bin/arixsa" "$CALISTIR"
+elif [[ -n "$SABIT" ]]; then
+  rm -f "$CALISTIR"  # eski kurulumun bağlantısı üzerinden depodaki dosyaya yazmasın
   install -m 755 "$KOK/masaustu/target/release/arixsa" "$CALISTIR"
 else
   ln -sf "$KOK/masaustu/target/release/arixsa" "$CALISTIR"
@@ -124,11 +153,11 @@ başlık "3/4  Servis ve uygulama menüsü"
 mkdir -p "$UYGULAMALAR" "$BIRIMLER"
 eskiyi_kaldir
 # Motoru pencere başlatır; girişte kendiliğinden açılması için `enable` ayrıca verilir.
-install -m 644 "$KOK/scripts/arixsa.service" "$BIRIM"
-systemctl --user daemon-reload
+install -m 644 "$SERVIS" "$BIRIM"
+systemctl --user daemon-reload || sarı "  ⚠ systemd kullanıcı oturumu yok; motor oturum açınca başlar"
 yeşil "  ✓ $BIRIM"
 simgeleri_kaldir
-for png in "$KOK"/masaustu/simgeler/menu/*.png; do
+for png in "$SIMGE_KAYNAK"/*.png; do
   b="$(basename "$png" .png)"
   install -Dm 644 "$png" "$SIMGELER/${b}x${b}/apps/arixsa.png"
 done
@@ -165,5 +194,5 @@ printf '\n'
 yeşil "Kuruldu."
 printf '  Uygulama menüsünde \033[1mArixsa\033[0m diye aratabilirsin.\n'
 printf '  Terminalden:  \033[1marixsa\033[0m   ·   \033[1mjarvis --check\033[0m\n'
-printf '  Kaldırmak:    ./scripts/install.sh --kaldir\n'
+printf '  Kaldırmak:    %s --kaldir\n' "$0"
 printf '  Girişte kendiliğinden dinlesin:  \033[1msystemctl --user enable arixsa\033[0m\n'

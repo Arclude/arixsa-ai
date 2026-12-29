@@ -1384,3 +1384,14 @@ seçildi: Apache-2.0, metni harflerden okur, espeak kullanmaz.
 - Whisper on cümlenin sekizini doğru duydu; "ClickUp" ve "Arixsa" için ayrı okunuş yazıldı.
   "Gmail" hâlâ net değil.
 - Canora ve Piper ayarlar penceresinde seçenek olarak duruyor.
+
+## K-060 — İndirilebilir paket ve CI
+
+- Lisans GPL-3.0; piper-tts de GPL-3.0.
+- Paket `arixsa-linux-x86_64.tar.gz`: derlenmiş pencere, motorun wheel'i, sabitlenmiş sürümler ve
+  `kur.sh` (= `scripts/install.sh`). Modeller pakete girmez, kaynağından iner. AppImage seçilmedi:
+  motor systemd servisi olarak çalışıyor, CUDA kitaplıklarıyla paket ~2 GB olurdu.
+- Ayar dosyaları wheel'e `jarvis/_config` olarak girer; önceden `--sabit` kurulum onları bulamıyordu.
+- CI: sızıntı taraması, testler, paket ve paketin temiz Ubuntu'da kurulması. `v*` etiketi aynı
+  adımlardan geçip **taslak** sürüm açar; yayımlama elle.
+- Derleyenin ev dizini programa gömülmez; gömülürse `paketle.sh` durur.

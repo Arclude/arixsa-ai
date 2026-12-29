@@ -21,6 +21,8 @@ from . import ayarlar
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
+if not (CONFIG_DIR / "jarvis.toml").is_file():  # depo yok: paketin içindeki kopya
+    CONFIG_DIR = Path(__file__).resolve().parent / "_config"
 SECRETS_PATH = Path.home() / ".config" / "jarvis" / "secrets.env"
 
 

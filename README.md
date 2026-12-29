@@ -24,6 +24,25 @@ terminalli Rust penceresi (`masaustu/`). Faz 3 (mail/takvim) ertelendi.
 
 ## Kurulum
 
+### İndir ve kur (Linux x86_64)
+
+Gerekenler: [uv](https://docs.astral.sh/uv/getting-started/installation/), PortAudio
+(`portaudio` / `libportaudio2`), PipeWire ve systemd. Beyin olarak
+[Claude Code](https://code.claude.com) girişi ya da bir Gemini anahtarı kullanılır.
+
+```bash
+curl -LO https://github.com/Arclude/arixsa-ai/releases/latest/download/arixsa-linux-x86_64.tar.gz
+tar xzf arixsa-linux-x86_64.tar.gz
+./arixsa-linux-x86_64/kur.sh
+```
+
+sudo gerekmez. Kurulum Python paketlerini ve sesi, ilk açılış konuşma tanıma modelini
+(~1,5 GB) indirir. NVIDIA kartı yoksa konuşma tanıma işlemcide, belirgin biçimde yavaş çalışır.
+CachyOS / KDE Plasma / Wayland'da geliştirildi; öteki masaüstlerinde pencere ve tuş
+komutlarının bir kısmı çalışmayabilir. Kaldırmak: `./arixsa-linux-x86_64/kur.sh --kaldir`.
+
+Aşağısı kaynaktan kurmak içindir.
+
 ### 1. Uygulamayı kur
 
 ```bash
@@ -296,3 +315,7 @@ src/jarvis/
 masaustu/   pencere (Rust): terminaller, kaynak denetimi, Arixsa paneli
 docs/       kararlar.md
 ```
+
+## Lisans
+
+[GPL-3.0](LICENSE). İndirilen ses modellerinin ve uyarlanan kodların lisansları `LICENSES/` altında.
