@@ -24,6 +24,25 @@ terminalli Rust penceresi (`masaustu/`). Faz 3 (mail/takvim) ertelendi.
 
 ## Kurulum
 
+### İndir ve kur (Linux x86_64)
+
+Gerekenler: [uv](https://docs.astral.sh/uv/getting-started/installation/), PortAudio
+(`portaudio` / `libportaudio2`), PipeWire ve systemd. Beyin olarak
+[Claude Code](https://code.claude.com) girişi ya da bir Gemini anahtarı kullanılır.
+
+```bash
+curl -LO https://github.com/Arclude/arixsa-ai/releases/latest/download/arixsa-linux-x86_64.tar.gz
+tar xzf arixsa-linux-x86_64.tar.gz
+./arixsa-linux-x86_64/kur.sh
+```
+
+sudo gerekmez. Kurulum Python paketlerini ve sesi, ilk açılış konuşma tanıma modelini
+(~1,5 GB) indirir. NVIDIA kartı yoksa konuşma tanıma işlemcide, belirgin biçimde yavaş çalışır.
+CachyOS / KDE Plasma / Wayland'da geliştirildi; öteki masaüstlerinde pencere ve tuş
+komutlarının bir kısmı çalışmayabilir. Kaldırmak: `./arixsa-linux-x86_64/kur.sh --kaldir`.
+
+Aşağısı kaynaktan kurmak içindir.
+
 ### 1. Uygulamayı kur
 
 ```bash
@@ -83,7 +102,8 @@ yerel çalışıyor:
 **Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
 
 ```bash
-uv run python -m jarvis.tts.canora                          # kadın sesi (varsayılan)
+uv run python -m jarvis.tts.enpe                            # kadın sesi (varsayılan)
+uv run python -m jarvis.tts.canora                          # öteki kadın sesi, Elif
 uv run python -m piper.download_voices tr_TR-dfki-medium \
     --data-dir ~/.local/share/jarvis/piper
 ```
@@ -282,7 +302,7 @@ config/     jarvis.toml (ayarlar), allowlist.toml (beyaz liste),
 src/jarvis/
   audio/    capture, wake (openWakeWord), vad (Silero), player
   stt/      deepgram (WebSocket streaming), yerel (faster-whisper)
-  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), canora (kadın sesi)
+  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), enpe ve canora (kadın sesi)
   brain/    agent (Claude tool_runner + web arama),
             openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman
@@ -295,3 +315,7 @@ src/jarvis/
 masaustu/   pencere (Rust): terminaller, kaynak denetimi, Arixsa paneli
 docs/       kararlar.md
 ```
+
+## Lisans
+
+[GPL-3.0](LICENSE). İndirilen ses modellerinin ve uyarlanan kodların lisansları `LICENSES/` altında.

@@ -17,3 +17,6 @@ __pycache__/
 assets/models/
 assets/tts_cache/
 uv.lock.bak
+
+# paket
+dist/

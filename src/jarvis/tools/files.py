@@ -7,7 +7,7 @@ dahil) ve izinli köklerden birinin altında olduğu doğrulanır.
 Engellenen saldırılar:
   ../../../etc/passwd          → çözümlemede kök dışına çıkar, reddedilir
   ~/Belgeler/link → /etc       → symlink çözülür, hedef kök dışında, reddedilir
-  /home/toygar/Belgeler/../.ssh → normalize edilir, kök dışında, reddedilir
+  /home/kullanici/Belgeler/../.ssh → normalize edilir, kök dışında, reddedilir
 
 Okunan içerik LLM bağlamına girdiği için `sanitize.sarmala()`'dan geçer.
 """

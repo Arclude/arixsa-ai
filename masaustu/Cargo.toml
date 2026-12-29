@@ -3,6 +3,7 @@ name = "arixsa-masaustu"
 version = "0.1.0"
 edition = "2024"
 description = "Arixsa masaüstü: terminaller, ajanlar ve sesli asistan"
+license = "GPL-3.0-only"
 publish = false
 
 [[bin]]

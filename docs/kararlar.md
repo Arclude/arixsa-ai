@@ -1355,3 +1355,43 @@ gerçek bir kişinin sesi değil. Yapımcı eğitim verisinin kaynağını yazm�
 - Yabancı adlar okunuşuyla verilir (`canora.py`, `_OKUNUS`); yoksa "Firefox" anlaşılmıyor.
 - `espeak-ng` programı gerekmez, Piper paketindeki motor kullanılır. Bu yüzden `piper-tts` hâlâ gerekli.
 - Ses ayarlar penceresinden değişir; süren tur eski sesle biter.
+
+## K-058 — Motorun belleği: ses havuzu, Whisper kopyası, kalıcı gömme modeli
+
+- **Kadın sesi:** ONNX'in bellek havuzu kapatıldı. Havuz en uzun cümlenin alanını hiç bırakmıyordu:
+  konuştuktan sonra 733 → 329 MB, üretme hızı aynı.
+- **Whisper:** Karttan indikten sonra `[stt] yerel_sil_s` (600 sn) daha konuşulmazsa RAM kopyası da
+  silinir; yaklaşık 785 MB boşalır. Bedeli, uzun sessizlikten sonraki ilk komutta modelin 0,1 sn yerine
+  1,5–2,6 sn'de yüklenmesi. Yükleme uyandırma duyulunca başlar.
+- **Komut tanıma modeli** `~/.cache/jarvis/gomme` altında. Önceden `/tmp`'deydi ve her yeniden
+  başlatmada iniyordu: hazır olması 29,8 → 3,2 sn.
+- **Rust'a geçirilmedi:** Belleğin çoğu Python'un değil modellerin; aynı modeller yine yüklenirdi.
+
+## K-059 — Kadın sesi: Enpe `kadin_4`, turbo6
+
+Canora'nın sesi kullanıcıya Azeri ağzı gibi geldi. Olası neden: espeak "ben, sen, gel" sözcüklerini
+açık `æ` ile yazıyor. Dinlenen adaylar arasından [Enpe AI TTS](https://huggingface.co/Enpeai/enpe-ai-tts)
+seçildi: Apache-2.0, metni harflerden okur, espeak kullanmaz.
+
+| | ortalama cümle | RAM |
+|---|---|---|
+| Canora `elif` | 1,1 sn | 329 MB |
+| **Enpe `kadin_4`, turbo6** | 0,21 sn | 98 MB |
+
+- `studio` kipi biraz daha doğal, yaklaşık 5 kat yavaş: `[tts] enpe_kip`, sonra `python -m jarvis.tts.enpe`.
+- Model rakam bilmez; sayı, saat ve tarihi Canora'nın `normalize` işlevi yazıya çevirir.
+- turbo6'da koşulsuz çözücü geçişi atlanır (yönlendirme 1,0): sonuç aynı, iş yarı yarıya.
+- Whisper on cümlenin sekizini doğru duydu; "ClickUp" ve "Arixsa" için ayrı okunuş yazıldı.
+  "Gmail" hâlâ net değil.
+- Canora ve Piper ayarlar penceresinde seçenek olarak duruyor.
+
+## K-060 — İndirilebilir paket ve CI
+
+- Lisans GPL-3.0; piper-tts de GPL-3.0.
+- Paket `arixsa-linux-x86_64.tar.gz`: derlenmiş pencere, motorun wheel'i, sabitlenmiş sürümler ve
+  `kur.sh` (= `scripts/install.sh`). Modeller pakete girmez, kaynağından iner. AppImage seçilmedi:
+  motor systemd servisi olarak çalışıyor, CUDA kitaplıklarıyla paket ~2 GB olurdu.
+- Ayar dosyaları wheel'e `jarvis/_config` olarak girer; önceden `--sabit` kurulum onları bulamıyordu.
+- CI: sızıntı taraması, testler, paket ve paketin temiz Ubuntu'da kurulması. `v*` etiketi aynı
+  adımlardan geçip **taslak** sürüm açar; yayımlama elle.
+- Derleyenin ev dizini programa gömülmez; gömülürse `paketle.sh` durur.
