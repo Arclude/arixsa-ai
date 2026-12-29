@@ -34,11 +34,20 @@ pub enum Mesaj {
 #[serde(default)]
 pub struct Tercih {
     pub punto: f32,
+    pub sol_en: f32,
+    pub sag_en: f32,
+    pub sol_acik: bool,
+    pub sag_acik: bool,
+    /// Sağ panelde hologram; kapalıyken hiç çizilmez.
+    pub kure: bool,
 }
+
+pub const SOL_EN: f32 = 300.0;
+pub const SAG_EN: f32 = 320.0;
 
 impl Default for Tercih {
     fn default() -> Self {
-        Tercih { punto: PUNTO }
+        Tercih { punto: PUNTO, sol_en: SOL_EN, sag_en: SAG_EN, sol_acik: true, sag_acik: true, kure: true }
     }
 }
 
@@ -56,7 +65,12 @@ impl Tercih {
     /// Bozuk dosya pencereyi açtırmazlık etmez.
     fn coz(v: &[u8]) -> Tercih {
         let t: Tercih = serde_json::from_slice(v).unwrap_or_default();
-        Tercih { punto: punto_sinirla(t.punto) }
+        Tercih {
+            punto: punto_sinirla(t.punto),
+            sol_en: t.sol_en.clamp(SOL_SINIR.0, SOL_SINIR.1),
+            sag_en: t.sag_en.clamp(SAG_SINIR.0, SAG_SINIR.1),
+            ..t
+        }
     }
 
     pub fn yaz(self) {
@@ -70,6 +84,11 @@ impl Tercih {
         }
     }
 }
+
+/// Yan panellerin en dar ve en geniş hâlleri.
+pub const SOL_SINIR: (f32, f32) = (220.0, 520.0);
+pub const SAG_SINIR: (f32, f32) = (260.0, 600.0);
+
 
 pub fn punto_sinirla(p: f32) -> f32 {
     p.clamp(7.0, 32.0)
@@ -89,13 +108,6 @@ pub fn kutu(
     punto: f32,
     acilista: Option<bool>,
 ) -> Element<'_, Mesaj> {
-    let baslik = row![
-        text("Ayarlar").size(22).font(tema::BASLIK),
-        space::horizontal(),
-        kucuk_dugme(simge(Simge::Kapat, 16.0), Mesaj::Kapat),
-    ]
-    .align_y(Alignment::Center);
-
     let sayi = format!("{punto:.1}").replace(".0", "").replace('.', ",");
     let punto_secici = row![
         kucuk_dugme(text("−").size(16).into(), Mesaj::Punto(Some(-1.0))),
@@ -139,6 +151,17 @@ pub fn kutu(
         }
     }
 
+    kart("Ayarlar", govde.into(), Mesaj::Kapat)
+}
+
+/// Pencerenin ortasında açılan kaydırılabilir kutu; dışına tıklayınca kapanır.
+pub fn kart<'a, M: Clone + 'a>(ad: &'a str, govde: Element<'a, M>, kapat: M) -> Element<'a, M> {
+    let baslik = row![
+        text(ad).size(22).font(tema::BASLIK),
+        space::horizontal(),
+        kucuk_dugme(simge(Simge::Kapat, 16.0), kapat.clone()),
+    ]
+    .align_y(Alignment::Center);
     let kutu = container(
         column![
             baslik,
@@ -157,7 +180,7 @@ pub fn kutu(
         .center(Fill)
         .padding(20)
         .style(|_| tema::ZEMIN.scale_alpha(0.7).into());
-    opaque(mouse_area(perde).on_press(Mesaj::Kapat))
+    opaque(mouse_area(perde).on_press(kapat))
 }
 
 fn motor_satiri(a: &Ayar) -> Element<'_, Mesaj> {
@@ -186,7 +209,7 @@ fn motor_satiri(a: &Ayar) -> Element<'_, Mesaj> {
     satir(&a.baslik, &a.aciklama, secici)
 }
 
-fn bolum<'a>(ad: &'a str, satirlar: Vec<Element<'a, Mesaj>>) -> Element<'a, Mesaj> {
+pub fn bolum<'a, M: 'a>(ad: &'a str, satirlar: Vec<Element<'a, M>>) -> Element<'a, M> {
     column![text(ad).size(15).font(tema::BASLIK)].extend(satirlar).spacing(16).into()
 }
 
@@ -202,7 +225,7 @@ fn satir<'a>(ad: &'a str, aciklama: &'a str, secici: Element<'a, Mesaj>) -> Elem
     .into()
 }
 
-fn kucuk_dugme<'a>(icerik: Element<'a, Mesaj>, m: Mesaj) -> Element<'a, Mesaj> {
+fn kucuk_dugme<'a, M: Clone + 'a>(icerik: Element<'a, M>, m: M) -> Element<'a, M> {
     button(container(icerik).center(16)).padding(6).style(|_, d| duz_dugme(false, d)).on_press(m).into()
 }
 
@@ -237,6 +260,9 @@ mod testler {
     fn tercih_dosyasi() {
         assert_eq!(Tercih::coz(br#"{"punto":15.5,"yeni":1}"#).punto, 15.5);
         assert_eq!(Tercih::coz(br#"{"punto":900}"#).punto, 32.0);
+        // Eski sürümün dosyasında yalnızca punto var; paneller açık gelir.
+        let t = Tercih::coz(br#"{"punto":12,"sol_en":5,"sag_acik":false}"#);
+        assert_eq!((t.sol_en, t.sag_en, t.sol_acik, t.sag_acik, t.kure), (220.0, SAG_EN, true, false, true));
         for bozuk in [&b"{"[..], b"{}", b"", br#"{"punto":"x"}"#] {
             assert_eq!(Tercih::coz(bozuk), Tercih::default());
         }

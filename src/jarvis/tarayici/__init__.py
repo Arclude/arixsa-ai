@@ -14,6 +14,7 @@ import itertools
 import json
 import logging
 import struct
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ class Kopru:
         self._yazicilar: list[asyncio.StreamWriter] = []  # en son bağlanan sonda
         self._bekleyen: dict[int, tuple[asyncio.StreamWriter, asyncio.Future]] = {}
         self._no = itertools.count(1)
+        self.degisince: Callable[[], None] = lambda: None  # bağlantı gelince ya da gidince
 
     @property
     def bagli(self) -> bool:
@@ -87,6 +89,7 @@ class Kopru:
     async def _baglanti(self, okur: asyncio.StreamReader, yazar: asyncio.StreamWriter) -> None:
         self._yazicilar.append(yazar)
         log.info("Tarayıcı bağlandı")
+        self.degisince()
         try:
             while True:
                 (boy,) = struct.unpack("=I", await okur.readexactly(4))
@@ -103,6 +106,7 @@ class Kopru:
             pass
         finally:
             self._yazicilar.remove(yazar)
+            self.degisince()
             for sahibi, cevap in list(self._bekleyen.values()):
                 if sahibi is yazar and not cevap.done():
                     cevap.set_exception(ConnectionResetError())

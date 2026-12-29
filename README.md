@@ -166,6 +166,13 @@ The orb in the right panel shows what the engine is doing, and moves with your m
 while it listens. Click it, or press `Ctrl+Space` outside a terminal, to talk without the wake
 word. The microphone button pauses listening for "Hey Arixsa"; the power button stops the engine.
 
+Drag the edge of a side panel to resize it, and double-click the edge to reset it. The buttons at both
+ends of the bottom bar (`Ctrl+Shift+B`, `Ctrl+Shift+I`) hide and show the panels. The button in the
+corner of the orb hides only the orb. While hidden, it isn't drawn, which saves CPU and battery.
+
+The **info pill** in the top bar shows what Arixsa is connected to (browser, ClickUp, Gmail, MCP servers)
+and how many tools it has. Click it for the full list, including which tools ask for confirmation.
+
 Open the **settings** with the gear icon or `Ctrl+,`. Your choices are saved in
 `~/.config/jarvis/ayarlar.json` and override `config/jarvis.toml`.
 

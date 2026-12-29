@@ -152,6 +152,13 @@ Sağ panelde küre motorun durumunu gösterir: dinlerken **mikrofonun gerçek se
 dalgalanır. Küreye basmak (ya da terminal dışında `Ctrl+Space`) uyandırma kelimesi olmadan
 dinletir. Mikrofon düğmesi "Hey Arixsa" dinlemesini duraklatır, güç düğmesi motoru kapatır.
 
+Yan panelleri kenarından sürükleyerek boyutlandırabilirsin; kenara çift tıklamak ilk boya döndürür. Alt
+çubuğun iki ucundaki düğmeler (`Ctrl+Shift+B`, `Ctrl+Shift+I`) panelleri açıp kapatır. Kürenin
+köşesindeki düğme yalnızca küreyi gizler; gizliyken çizilmediği için işlemciyi ve pili yormaz.
+
+Üst şeritteki **bilgi düğmesi** Arixsa'nın nelere bağlı olduğunu (tarayıcı, ClickUp, Gmail, MCP
+sunucuları) ve kaç aracı olduğunu gösterir. Tıklayınca bütün araçlar ve hangilerinin onay istediği açılır.
+
 **Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, ses, model, yedek, günlük.
 Seçimler `~/.config/jarvis/ayarlar.json`da durur ve `config/jarvis.toml`'u ezer (K-053).
 

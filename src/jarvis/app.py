@@ -40,6 +40,7 @@ from .stt import stt_akisi, stt_hazirla
 
 # Bu importlar araçları kayıt defterine yazar — kaldırma.
 from .tools import desktop, files, hesap, notes, paket, shell, tarayici, web  # noqa: F401
+from .tools.dokum import dokum
 from .tools.registry import araclari_al, ozet
 from .tts import TtsError, tts_olustur
 from .tts.kuyruk import SeslendirmeKuyrugu
@@ -310,6 +311,9 @@ class Jarvis:
 
     def ayarlar(self) -> list[dict[str, Any]]:
         return ayarlar.liste(self._cfg)
+
+    def araclar(self) -> dict[str, Any]:
+        return dokum(self._cfg, self._mcp.durumlar)
 
     def ayar_degistir(self, ad: Any, deger: Any) -> None:
         """Penceredeki seçim. Yeniden başlatmadan geçerli olur; geçersizse ValueError."""

@@ -31,7 +31,10 @@ pub enum Haber {
         /// Eski bir motor göndermez.
         #[serde(default)]
         ayarlar: Vec<Ayar>,
+        #[serde(default)]
+        araclar: Araclar,
     },
+    Araclar { araclar: Araclar },
     Asama { asama: AsamaAdi },
     Seviye { seviye: f32 },
     Kullanici { metin: String },
@@ -44,6 +47,31 @@ pub enum Haber {
     /// Bağlantı yok; motorun değil bu dosyanın haberi.
     #[serde(skip)]
     Koptu,
+}
+
+/// Motorun bağlantıları ve kullanabildiği araçlar (`tools/dokum.py`, K-067).
+#[derive(Clone, Default, PartialEq, Debug, Deserialize)]
+pub struct Araclar {
+    pub baglantilar: Vec<Baglanti>,
+    pub araclar: Vec<Arac>,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+pub struct Baglanti {
+    pub ad: String,
+    /// "bagli", "kapali", "hata" ya da "bilinmiyor".
+    pub durum: String,
+    pub ayrinti: String,
+    pub mcp: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+pub struct Arac {
+    pub ad: String,
+    pub bolum: String,
+    pub aciklama: String,
+    /// "yok", "gerekirse" ya da "ister".
+    pub onay: String,
 }
 
 /// Motorun değiştirilebilir bir ayarı. Liste ve metinler motordandır (`ayarlar.py`, K-053).
@@ -205,6 +233,11 @@ mod testler {
             "aciklama":"y","deger":true,"secenekler":[[true,"Açık"],[false,"Kapalı"]]}]}"#;
         let Haber::Ayarlar { ayarlar } = serde_json::from_str(h).unwrap() else { panic!() };
         assert_eq!(ayarlar[0].secenekler[0], (ayarlar[0].deger.clone(), "Açık".into()));
+        let h = r#"{"t":"araclar","araclar":{
+            "baglantilar":[{"ad":"Tarayıcı","durum":"bagli","ayrinti":"","mcp":false}],
+            "araclar":[{"ad":"dosya_sil","bolum":"Dosyalar","aciklama":"Siler","onay":"ister"}]}}"#;
+        let Haber::Araclar { araclar } = serde_json::from_str(h).unwrap() else { panic!() };
+        assert_eq!((araclar.baglantilar.len(), araclar.araclar[0].onay.as_str()), (1, "ister"));
         assert!(serde_json::from_str::<Haber>(r#"{"t":"yeni-bir-sey"}"#).is_err());
     }
 }

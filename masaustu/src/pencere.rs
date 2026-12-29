@@ -18,8 +18,9 @@ use iced::{
 
 use crate::Secenek;
 use crate::arkaplan::arkaplan;
-use crate::ayarlar::{self, MotorHali, PUNTO, Tercih};
+use crate::ayarlar::{self, MotorHali, PUNTO, SAG_EN, SAG_SINIR, SOL_EN, SOL_SINIR, Tercih};
 use crate::altcubuk::{self, Parca};
+use crate::araclar;
 use crate::gorunum::{Gorunum, UcMesaj};
 use crate::{git, grafik};
 use crate::kaynak::{self, Kaynak};
@@ -35,9 +36,10 @@ use crate::yazi::YAZILAR;
 
 const SOHBET: &str = "sohbet";
 const ARA: &str = "terminalde-ara";
-/// Bütün sol görünümlerde aynı: geçişte alttaki simgeler ve terminal yerinden oynamaz.
-const SOL_EN: f32 = 300.0;
-const SAG_EN: f32 = 320.0;
+/// Yan panelle terminal arasında, sürükleyince paneli boyutlandıran şerit.
+const TUTAMAK: f32 = 6.0;
+/// Paneller genişlerken ortadaki terminale kalan en az yer.
+const ORTA_EN: f32 = 360.0;
 /// Terminalin çevresindeki ve bölmelerin arasındaki boşluk.
 const BOSLUK: f32 = 2.0;
 /// Yan kartların pencere kenarından ve ortadan uzaklığı.
@@ -151,11 +153,23 @@ struct Pencere {
     /// Sol panel ve sağdaki Arixsa.
     kenarlar: bool,
     sag_acik: bool,
+    /// Panellerin istenen genişlikleri; pencereye sığanı `enler` verir.
+    sol_en: f32,
+    sag_en: f32,
+    /// Hologram gösteriliyor.
+    kure: bool,
+    /// Sürüklenen panel ve imlecin kenara uzaklığı (ilk harekette belli olur).
+    suruklenen: Option<(Taraf, Option<f32>)>,
+    /// Dosyadaki tercihler; değişince yazılır.
+    yazilan: Tercih,
     /// Üst şerit, sekmeler ve alt çubuk gizli.
     sade: bool,
     kisayollar: bool,
     ayarlar: bool,
+    /// Bağlantılar ve araçlar kutusu açık.
+    bilgi: bool,
     motor_ayarlari: Vec<motor::Ayar>,
+    motor_araclari: motor::Araclar,
     /// Motor oturumla birlikte başlıyor mu; henüz bilinmiyorsa `None`.
     acilista: Option<bool>,
     /// Terminalde aranan ve bulunup bulunmadığı.
@@ -175,6 +189,12 @@ struct Pencere {
     mesajda: bool,
     /// Alttaki kısa uyarı ve varsa onayladığı kapatma.
     uyari: Option<(String, Option<Kapat>, Instant)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Taraf {
+    Sol,
+    Sag,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -198,6 +218,7 @@ enum Mesaj {
     UcSec(UcNo),
     Kisayol(Kisayol),
     Kisayollar(bool),
+    Bilgi(bool),
     Ayar(ayarlar::Mesaj),
     Ara(String),
     AraGit(i8),
@@ -209,6 +230,12 @@ enum Mesaj {
     PanoYaDaGec(UcNo, Option<String>),
     Boyutla(pane_grid::ResizeEvent),
     Genislik(f32),
+    Panel(Taraf),
+    Kure,
+    Tut(Taraf),
+    Surukle(f32),
+    Birak,
+    IlkBoy(Taraf),
     Kullanim(Ozet),
     Menu(Option<Vec<(String, Mesaj)>>),
     Dallar,
@@ -278,12 +305,13 @@ pub fn calistir(secenek: Secenek) -> iced::Result {
 
 impl Pencere {
     fn yeni(secenek: Secenek) -> (Self, Task<Mesaj>) {
+        let t = if cfg!(test) { Tercih::default() } else { Tercih::oku() };
         let mut p = Pencere {
             uclar: BTreeMap::new(),
             sekmeler: Vec::new(),
             etkin: 0,
             sonraki: 1,
-            punto: Tercih::oku().punto,
+            punto: t.punto,
             sohbette: false,
             giris: String::new(),
             sohbet: Vec::new(),
@@ -292,11 +320,18 @@ impl Pencere {
             motor: Motor::Aciliyor,
             motor_son: Some(Instant::now() + MOTOR_SURE),
             dinleme: true,
-            kenarlar: true,
-            sag_acik: true,
+            kenarlar: t.sol_acik,
+            sag_acik: t.sag_acik,
+            sol_en: t.sol_en,
+            sag_en: t.sag_en,
+            kure: t.kure,
+            suruklenen: None,
+            yazilan: t,
             sade: false,
             kisayollar: false,
             ayarlar: false,
+            bilgi: false,
+            motor_araclari: motor::Araclar::default(),
             motor_ayarlari: Vec::new(),
             acilista: None,
             ara: None,
@@ -535,7 +570,25 @@ impl Pencere {
         if yokla || yer != yeni {
             self.dal = self.gorunen_dizin().and_then(|d| altcubuk::dal(&d));
         }
+        let t = self.tercih();
+        if t != self.yazilan && self.suruklenen.is_none() {
+            self.yazilan = t;
+            if !cfg!(test) && self.secenek.goruntu.is_none() {
+                t.yaz();
+            }
+        }
         gorev
+    }
+
+    fn tercih(&self) -> Tercih {
+        Tercih {
+            punto: self.punto,
+            sol_en: self.sol_en,
+            sag_en: self.sag_en,
+            sol_acik: self.kenarlar,
+            sag_acik: self.sag_acik,
+            kure: self.kure,
+        }
     }
 
     fn isle(&mut self, m: Mesaj) -> Task<Mesaj> {
@@ -599,6 +652,10 @@ impl Pencere {
             }
             Mesaj::Kisayol(k) => return self.kisayol(k),
             Mesaj::Kisayollar(a) => self.kisayollar = a,
+            Mesaj::Bilgi(a) => {
+                (self.bilgi, self.menu) = (a, None);
+                return self.sohbetten_cik();
+            }
             Mesaj::Ayar(m) => return self.ayar(m),
             Mesaj::Ara(s) => {
                 let bulundu = self.terminalde_ara(&s, 0);
@@ -637,6 +694,47 @@ impl Pencere {
                 }
             }
             Mesaj::Genislik(g) => self.genislik = g,
+            Mesaj::Panel(Taraf::Sol) => {
+                self.kenarlar = !self.sol_var();
+                // Dar pencerede yer yoksa ya da yazılan kutu kapandıysa klavye terminale döner.
+                if self.kenarlar != self.sol_var() || (!self.kenarlar && self.mesajda) {
+                    return self.sohbetten_cik();
+                }
+            }
+            Mesaj::Panel(Taraf::Sag) => {
+                self.sag_acik = !self.sag_var();
+                if !self.sag_acik {
+                    return if self.sohbette { self.sohbetten_cik() } else { Task::none() };
+                }
+                // Dar pencerede yalnızca yazarken görünür.
+                if !self.sag_var() {
+                    return self.isle(Mesaj::Kisayol(Kisayol::Arixsa));
+                }
+            }
+            Mesaj::Kure => self.kure = !self.kure,
+            Mesaj::Tut(t) => self.suruklenen = Some((t, None)),
+            Mesaj::Surukle(x) => {
+                let (sol, sag) = self.enler();
+                let Some((taraf, fark)) = &mut self.suruklenen else { return Task::none() };
+                let (en, yer) = match taraf {
+                    Taraf::Sol => (sol, x),
+                    Taraf::Sag => (sag, self.genislik - x),
+                };
+                let yeni = yer - *fark.get_or_insert(yer - en);
+                match taraf {
+                    Taraf::Sol => self.sol_en = yeni.clamp(SOL_SINIR.0, SOL_SINIR.1),
+                    Taraf::Sag => self.sag_en = yeni.clamp(SAG_SINIR.0, SAG_SINIR.1),
+                }
+                // Sığmayan genişlik saklanmaz: geri çekince kenar hemen imleci izlesin.
+                let (sol, sag) = self.enler();
+                match self.suruklenen {
+                    Some((Taraf::Sol, _)) => self.sol_en = sol,
+                    _ => self.sag_en = sag,
+                }
+            }
+            Mesaj::Birak => self.suruklenen = None,
+            Mesaj::IlkBoy(Taraf::Sol) => (self.sol_en, self.suruklenen) = (SOL_EN, None),
+            Mesaj::IlkBoy(Taraf::Sag) => (self.sag_en, self.suruklenen) = (SAG_EN, None),
             Mesaj::Kullanim(k) => self.kullanim = k,
             Mesaj::Menu(m) => self.menu = m,
             Mesaj::AltKlasorler(d) => self.menu = Some(klasor_ogeleri(altcubuk::alt_klasorler(&d))),
@@ -692,7 +790,10 @@ impl Pencere {
             Mesaj::CommitOdagi(o) => self.mesajda = o,
             // Terminal odaktayken Esc'i terminal alır; buraya yalnızca o boştayken gelir.
             Mesaj::Kacis => {
-                if std::mem::take(&mut self.kisayollar) || std::mem::take(&mut self.ayarlar) {
+                if std::mem::take(&mut self.kisayollar)
+                    | std::mem::take(&mut self.ayarlar)
+                    | std::mem::take(&mut self.bilgi)
+                {
                     return Task::none();
                 }
                 if self.menu.take().is_none() {
@@ -707,7 +808,6 @@ impl Pencere {
             }
             Mesaj::Punto(fark) => {
                 self.punto = ayarlar::punto_sinirla(fark.map_or(PUNTO, |f| self.punto + f));
-                Tercih { punto: self.punto }.yaz();
             }
             Mesaj::Giris(s) => self.giris = s,
             Mesaj::Gonder => {
@@ -764,8 +864,8 @@ impl Pencere {
 
     fn motor_haberi(&mut self, h: Haber) {
         match h {
-            Haber::Durum { asama, dinleme, hazir, sesli, eksik, gecmis, ayarlar } => {
-                self.motor_ayarlari = ayarlar;
+            Haber::Durum { asama, dinleme, hazir, sesli, eksik, gecmis, ayarlar, araclar } => {
+                (self.motor_ayarlari, self.motor_araclari) = (ayarlar, araclar);
                 self.motor_son = None;
                 self.asama = asama.into();
                 self.dinleme = dinleme;
@@ -783,6 +883,7 @@ impl Pencere {
             }
             Haber::Koptu => {
                 (self.asama, self.seviye) = (Asama::Bekliyor, 0.0);
+                (self.motor_araclari, self.bilgi) = (motor::Araclar::default(), false);
                 // Yeni istenen başlatmanın bağlantısı bekleniyor olabilir.
                 if self.motor_son.is_none() {
                     self.motor = Motor::Kapali;
@@ -790,6 +891,7 @@ impl Pencere {
             }
             Haber::Asama { asama } => (self.asama, self.seviye) = (asama.into(), 0.0),
             Haber::Seviye { seviye } => self.seviye = seviye,
+            Haber::Araclar { araclar } => self.motor_araclari = araclar,
             Haber::Ayarlar { ayarlar } => self.motor_ayarlari = ayarlar,
             Haber::Dinleme { acik } => self.dinleme = acik,
             h => {
@@ -808,7 +910,7 @@ impl Pencere {
     /// Klavye terminalde: önünde ya da yanında yazılan başka bir şey yok.
     fn uc_odakli(&self) -> bool {
         self.odak_no().is_some()
-            && !(self.sohbette || self.mesajda || self.aramada || self.kisayollar || self.ayarlar)
+            && !(self.sohbette || self.mesajda || self.aramada || self.kisayollar || self.ayarlar || self.bilgi)
             && self.menu.is_none()
             && !self.kaynak.ekran_acik()
     }
@@ -865,10 +967,7 @@ impl Pencere {
             }
             Kisayol::Kaynak => return self.isle(Mesaj::Degisiklikler(None)),
             Kisayol::SolPanel | Kisayol::SolPanelTerminalDisi => {
-                self.kenarlar = !self.kenarlar;
-                if !self.kenarlar && self.mesajda {
-                    return self.sohbetten_cik();
-                }
+                return self.isle(Mesaj::Panel(Taraf::Sol));
             }
             Kisayol::Arixsa => {
                 if self.sohbette {
@@ -876,9 +975,11 @@ impl Pencere {
                     return self.sohbetten_cik();
                 }
                 let gorev = self.sohbetten_cik();
-                (self.sag_acik, self.sohbette, self.kisayollar, self.ayarlar) = (true, true, false, false);
+                (self.kisayollar, self.ayarlar, self.bilgi) = (false, false, false);
+                (self.sag_acik, self.sohbette) = (true, true);
                 return gorev.chain(operation::focus(SOHBET));
             }
+            Kisayol::SagPanel => return self.isle(Mesaj::Panel(Taraf::Sag)),
             Kisayol::Konus => motor::konus(),
             Kisayol::Ara if self.grafik_kok().is_some() => {
                 let gorev = self.sohbetten_cik();
@@ -895,7 +996,7 @@ impl Pencere {
             Kisayol::Ara => {}
             Kisayol::Yazi(f) => return self.isle(Mesaj::Punto(f)),
             Kisayol::Sade => self.sade = !self.sade,
-            Kisayol::Liste => (self.kisayollar, self.ayarlar) = (!self.kisayollar, false),
+            Kisayol::Liste => (self.kisayollar, self.ayarlar, self.bilgi) = (!self.kisayollar, false, false),
             Kisayol::Ayarlar if self.ayarlar => self.ayarlar = false,
             Kisayol::Ayarlar => return self.ayar(ayarlar::Mesaj::Ac),
         }
@@ -906,7 +1007,7 @@ impl Pencere {
         let geldi = |a| Mesaj::Ayar(ayarlar::Mesaj::AcilistaGeldi(a));
         match m {
             ayarlar::Mesaj::Ac => {
-                (self.ayarlar, self.kisayollar, self.menu) = (true, false, None);
+                (self.ayarlar, self.kisayollar, self.bilgi, self.menu) = (true, false, false, None);
                 return Task::batch([self.sohbetten_cik(), kaynak::arkada(motor::acilista, geldi)]);
             }
             ayarlar::Mesaj::Kapat => self.ayarlar = false,
@@ -962,6 +1063,17 @@ impl Pencere {
             Subscription::run(kullanim::akis).map(Mesaj::Kullanim),
             Subscription::run(motor::akis).map(Mesaj::Motor),
             iced::time::every(Duration::from_millis(1000)).map(|_| Mesaj::Yokla),
+            // İmlecin her hareketi yalnızca sürüklerken dinlenir.
+            if self.suruklenen.is_some() {
+                event::listen_with(|olay, _, _| match olay {
+                    Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Mesaj::Surukle(position.x)),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    | Event::Window(window::Event::Unfocused) => Some(Mesaj::Birak),
+                    _ => None,
+                })
+            } else {
+                Subscription::none()
+            },
             event::listen_with(|olay, durum, _| match olay {
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key, modified_key, physical_key, modifiers, repeat, ..
@@ -1016,9 +1128,17 @@ impl Pencere {
     }
 
     fn orta_en(&self) -> f32 {
-        let sol = if self.sol_var() { SOL_EN } else { 0.0 };
-        let sag = if self.sag_var() { SAG_EN } else { 0.0 };
+        let (sol, sag) = self.enler();
         (self.genislik - sol - sag).max(0.0)
+    }
+
+    /// Panellerin pencereye sığan genişlikleri; görünmeyen sıfırdır.
+    fn enler(&self) -> (f32, f32) {
+        let bos = self.genislik - ORTA_EN;
+        let en_dar_sol = if self.sol_var() { SOL_SINIR.0 } else { 0.0 };
+        let sag = if self.sag_var() { self.sag_en.min(bos - en_dar_sol).max(SAG_SINIR.0) } else { 0.0 };
+        let sol = if self.sol_var() { self.sol_en.min(bos - sag).max(SOL_SINIR.0) } else { 0.0 };
+        (sol, sag)
     }
 
     /// Sol listenin bölümleri: ajanı olan sekmeler, öteki terminaller, grafikler.
@@ -1088,33 +1208,43 @@ impl Pencere {
             .width(Fill);
         // Terminal tarafında yalnızca onun kendi boşluğu kalır.
         let panel = |e, en: f32, sol: bool| {
-            let (left, right) = if sol { (KENAR, BOSLUK) } else { (BOSLUK, KENAR) };
-            container(
+            let (left, right) = if sol { (KENAR, 0.0) } else { (0.0, KENAR) };
+            let kart = container(
                 container(e).width(Fill).height(Fill).padding(1).clip(true).style(|_| tema::cam(tema::KART)),
             )
-            .width(en)
-            .padding(iced::Padding { top: BOSLUK, right, bottom: BOSLUK, left })
+            .width(en - TUTAMAK)
+            .padding(iced::Padding { top: BOSLUK, right, bottom: BOSLUK, left });
+            let t = tutamak(if sol { Taraf::Sol } else { Taraf::Sag });
+            if sol { row![kart, t] } else { row![t, kart] }
         };
+        let (sol_en, sag_en) = self.enler();
+        // Motor kapalıyken ya da eskiyken bilgi yok, düğme de yok.
+        let bilgi = (!self.motor_araclari.araclar.is_empty()).then_some((&self.motor_araclari, Mesaj::Bilgi(true)));
         let icerik = column![]
-            .push((!self.sade).then(|| serit::serit(&self.kullanim, diger_ajan, self.genislik)))
+            .push((!self.sade).then(|| serit::serit(&self.kullanim, diger_ajan, self.genislik, bilgi)))
             .push(row![]
-                .push(self.sol_var().then(|| panel(self.sol(&adlar), SOL_EN, true)))
+                .push(self.sol_var().then(|| panel(self.sol(&adlar, sol_en), sol_en, true)))
                 .push(orta)
-                .push(self.sag_var().then(|| panel(self.sag(), SAG_EN, false)))
+                .push(self.sag_var().then(|| panel(self.sag(sag_en), sag_en, false)))
             )
             .push((!self.sade).then(|| self.alt_cubuk()))
             .padding(if self.sade { [BOSLUK + 2.0, 0.0] } else { [0.0, 0.0] });
         stack![arkaplan(), icerik]
             .push(self.kisayollar.then(kisayol_listesi))
             .push(self.ayarlar.then(|| self.ayarlar_kutusu()))
+            .push(self.bilgi.then(|| araclar::kutu(&self.motor_araclari, Mesaj::Bilgi(false))))
+            // Sürüklerken alttaki terminal fareyi almasın, imleç de biçim değiştirmesin.
+            .push(self.suruklenen.map(|_| {
+                opaque(mouse_area(space().width(Fill).height(Fill)).interaction(mouse::Interaction::ResizingHorizontally))
+            }))
             .into()
     }
 
-    fn sol(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
+    fn sol(&self, adlar: &HashMap<UcNo, String>, en: f32) -> Element<'_, Mesaj> {
         let icerik = if self.degisiklikler {
-            self.kaynak.panel(SOL_EN - KENAR - BOSLUK - 18.0, self.grafik_kok().is_some()).map(Mesaj::Kaynak)
+            self.kaynak.panel(en - KENAR - TUTAMAK - 18.0, self.grafik_kok().is_some()).map(Mesaj::Kaynak)
         } else {
-            container(self.uc_listesi(adlar)).padding(8).into()
+            container(self.uc_listesi(adlar, en)).padding(8).into()
         };
         column![container(icerik).height(Fill), kaynak::cizgi(), self.gecis()].into()
     }
@@ -1155,7 +1285,7 @@ impl Pencere {
         .into()
     }
 
-    fn uc_listesi(&self, adlar: &HashMap<UcNo, String>) -> Element<'_, Mesaj> {
+    fn uc_listesi(&self, adlar: &HashMap<UcNo, String>, en: f32) -> Element<'_, Mesaj> {
         let odak = self.odak_no();
         let satir = |no: UcNo| -> Option<Element<_>> {
             let a = self.uclar.get(&no)?;
@@ -1174,7 +1304,7 @@ impl Pencere {
                 None if a.surec.kabukta => (None, a.surec.ad.clone(), None),
                 None => (None, a.dizin(), None),
             };
-            let icerik = liste_satiri(ad, alt, hal, token);
+            let icerik = liste_satiri(ad, alt, hal, token, en);
             Some(kapanir_satir(icerik, odak == Some(no), Mesaj::UcSec(no), Mesaj::Kapat(Kapat::Uc(no))))
         };
         // Yan yana duran terminaller listede de tek kutudadır.
@@ -1182,7 +1312,7 @@ impl Pencere {
             let b = match &self.sekmeler[i] {
                 Sekme::Uc(b) => b,
                 Sekme::Grafik(k) => {
-                    let ad = sigdir(&grafik_adi(k), SOL_EN - 90.0, 14.0);
+                    let ad = sigdir(&grafik_adi(k), en - 90.0, 14.0);
                     let icerik = row![
                         renkli(Simge::Dal, 14.0, tema::SOLUK_ACIK),
                         text(ad).size(14).wrapping(text::Wrapping::None)
@@ -1214,7 +1344,7 @@ impl Pencere {
             .map(|o| {
                 let alt = format!("{}, {}", o.hal.etiket(), dizin_adi(&o.dizin));
                 let t = self.kullanim.oturum_token.get(&o.no).copied();
-                container(liste_satiri(o.gorunen_ad(), alt, Some(o.hal), t))
+                container(liste_satiri(o.gorunen_ad(), alt, Some(o.hal), t, en))
                     .padding([7, 10])
                     .into()
             })
@@ -1264,7 +1394,12 @@ impl Pencere {
         let kucuk = |s: String| {
             text(s).size(12).color(tema::SOLUK_ACIK).wrapping(text::Wrapping::None)
         };
+        let panel = |s, acik: bool, ad, kisayol, m| {
+            let renk = if acik { tema::METIN } else { tema::SOLUK };
+            ipuclu_dugme(renkli(s, 16.0, renk), ad, kisayol, m)
+        };
         let mut r = row![
+            panel(Simge::SolPanel, self.sol_var(), "Sol panel", "Ctrl+Shift+B", Mesaj::Panel(Taraf::Sol)),
             simge_dugmesi(Simge::Arti, "Yeni terminal", "Ctrl+T", Mesaj::Yeni),
             simge_dugmesi(Simge::YanaBol, "Yana böl", "Ctrl+D", Mesaj::Bol(Axis::Vertical)),
             simge_dugmesi(Simge::AltaBol, "Alta böl", "Ctrl+Shift+D", Mesaj::Bol(Axis::Horizontal)),
@@ -1293,7 +1428,9 @@ impl Pencere {
         r = r
             .push(space().width(10))
             .push(simge(Simge::Saat, 12.0))
-            .push(kucuk(kullanim::saat(simdi, simdi)));
+            .push(kucuk(kullanim::saat(simdi, simdi)))
+            .push(space().width(4))
+            .push(panel(Simge::SagPanel, self.sag_var(), "Arixsa paneli", "Ctrl+Shift+I", Mesaj::Panel(Taraf::Sag)));
         container(r)
             .padding([0, 14])
             .center_y(36)
@@ -1412,19 +1549,34 @@ impl Pencere {
         container(izgara).padding(BOSLUK).into()
     }
 
-    fn sag(&self) -> Element<'_, Mesaj> {
+    fn sag(&self, en: f32) -> Element<'_, Mesaj> {
         // Küreye basınca "Hey Arixsa" demeden dinler.
         let konusulur = self.motor == Motor::Acik { sesli: true } && self.asama == Asama::Bekliyor;
-        let kure = Kure { asama: self.asama, seviye: self.seviye, canli: self.motor != Motor::Kapali };
-        let kure = button(shader(kure).width(Fill).height(300))
-            .padding(0)
-            .style(|_, _| button::Style::default())
-            .on_press_maybe(konusulur.then_some(Mesaj::Konus));
+        let kure = self.kure.then(|| {
+            let kure = Kure { asama: self.asama, seviye: self.seviye, canli: self.motor != Motor::Kapali };
+            button(shader(kure).width(Fill).height(300))
+                .padding(0)
+                .style(|_, _| button::Style::default())
+                .on_press_maybe(konusulur.then_some(Mesaj::Konus))
+        });
+        let (renk, ad) = if self.kure {
+            (tema::SOLUK_ACIK, "Hologramı gizle")
+        } else {
+            (tema::SOLUK, "Hologramı göster")
+        };
+        let dugmeler = container(ipuclu_dugme(renkli(Simge::Kure, 16.0, renk), ad, "", Mesaj::Kure))
+            .align_right(Fill)
+            .padding(6);
+        // Düğme kürenin köşesinde durur; küre yokken kendi satırında.
+        let kure: Element<_> = match kure {
+            Some(k) => stack![k, dugmeler].into(),
+            None => dugmeler.into(),
+        };
         let satirlar = self.sohbet.iter().map(|s| {
             let yazi = |renk| text(&s.metin).size(14).color(renk);
             match s.kimden {
                 Kimden::Ben => container(
-                    container(yazi(tema::METIN)).padding([8, 12]).max_width(260).style(|_| {
+                    container(yazi(tema::METIN)).padding([8, 12]).max_width(en - 60.0).style(|_| {
                         container::Style::default().background(tema::KADEME_UST).border(border::rounded(10))
                     }),
                 )
@@ -1494,8 +1646,12 @@ impl Pencere {
         };
         let bilgi = match (sesli, self.asama) {
             (false, _) => "Yalnızca yazarak",
-            (_, Asama::Bekliyor) if self.dinleme => "\"Hey Arixsa\" deyin ya da küreye basın",
-            (_, Asama::Bekliyor) => "Duraklatıldı, küreye basıp konuşabilirsiniz",
+            (_, Asama::Bekliyor) => match (self.dinleme, self.kure) {
+                (true, true) => "\"Hey Arixsa\" deyin ya da küreye basın",
+                (true, false) => "\"Hey Arixsa\" deyin",
+                (false, true) => "Duraklatıldı, küreye basıp konuşabilirsiniz",
+                (false, false) => "Duraklatıldı",
+            },
             _ => "",
         };
         let mikrofon: Element<_> = if sesli {
@@ -1648,11 +1804,12 @@ fn liste_satiri<'a>(
     alt: String,
     hal: Option<Hal>,
     token: Option<u64>,
+    en: f32,
 ) -> Element<'a, Mesaj> {
     let tek = |s: String, punto: u32| text(s).size(punto).wrapping(text::Wrapping::None);
     let renk = hal.filter(|h| *h != Hal::Bos).map_or(tema::SOLUK, serit::hal_rengi);
-    let yer = SOL_EN
-        - 54.0
+    let yer = en
+        - 58.0
         - if hal.is_some() { 16.0 } else { 0.0 }
         - if token.is_some() { 50.0 } else { 0.0 };
     let ad = sigdir(&ad, yer, 14.0);
@@ -1672,9 +1829,26 @@ fn liste_satiri<'a>(
     .into()
 }
 
+/// Üzerine gelince çizgisi görünür; çift tıklayınca panel ilk boyuna döner.
+fn tutamak<'a>(t: Taraf) -> Element<'a, Mesaj> {
+    let cizgi = container(container(space()).width(2).height(Fill).style(|_| tema::TEL_PARLAK.into()))
+        .center_x(Fill)
+        .height(Fill)
+        .padding([tema::KART, 0.0]);
+    mouse_area(container(hover(space().width(Fill).height(Fill), cizgi)).width(TUTAMAK).height(Fill))
+        .on_press(Mesaj::Tut(t))
+        .on_double_click(Mesaj::IlkBoy(t))
+        .interaction(mouse::Interaction::ResizingHorizontally)
+        .into()
+}
+
 fn simge_dugmesi<'a>(s: Simge, ad: &'a str, kisayol: &'a str, m: Mesaj) -> Element<'a, Mesaj> {
+    ipuclu_dugme(simge(s, 16.0), ad, kisayol, m)
+}
+
+fn ipuclu_dugme<'a>(s: Element<'a, Mesaj>, ad: &'a str, kisayol: &'a str, m: Mesaj) -> Element<'a, Mesaj> {
     ipucu_yonlu(
-        button(simge(s, 16.0)).padding(7).style(|_, d| duz_dugme(false, d)).on_press(m).into(),
+        button(s).padding(7).style(|_, d| duz_dugme(false, d)).on_press(m).into(),
         row![text(ad).size(13), text(kisayol).size(12).color(tema::SOLUK_ACIK)]
             .spacing(10)
             .align_y(Alignment::Center)
@@ -1945,6 +2119,70 @@ mod testler {
         assert!(p.degisiklikler && p.kenarlar);
         bas(&mut p, Kisayol::Kaynak);
         assert!(!p.kenarlar);
+        // Bilgi kutusu klavyeyi terminalden alır, Esc ve öteki kutular kapatır.
+        let _ = p.guncelle(Mesaj::Bilgi(true));
+        assert!(p.bilgi && !p.uc_odakli());
+        let _ = p.guncelle(Mesaj::Kacis);
+        assert!(!p.bilgi && p.uc_odakli());
+        let _ = p.guncelle(Mesaj::Bilgi(true));
+        bas(&mut p, Kisayol::Ayarlar);
+        assert!(p.ayarlar && !p.bilgi);
+    }
+
+    #[test]
+    fn yan_paneller_boyutlanir_ve_kapanir() {
+        let (mut p, _) = Pencere::yeni(Secenek {
+            komut: Some(vec!["/bin/sleep".into(), "9".into()]),
+            dizin: Some("/".into()),
+            ..Secenek::default()
+        });
+        let ver = |p: &mut Pencere, m| {
+            let _ = p.guncelle(m);
+        };
+        assert_eq!(p.enler(), (SOL_EN, SAG_EN));
+        // Kenarın 3 piksel içinden tutulunca panel zıplamaz.
+        for m in [Mesaj::Tut(Taraf::Sol), Mesaj::Surukle(297.0)] {
+            ver(&mut p, m);
+        }
+        assert_eq!(p.enler().0, SOL_EN);
+        ver(&mut p, Mesaj::Surukle(397.0));
+        assert_eq!(p.enler().0, 400.0);
+        ver(&mut p, Mesaj::Surukle(5.0));
+        assert_eq!(p.enler().0, SOL_SINIR.0);
+        assert_eq!(p.yazilan.sol_en, SOL_EN, "sürüklerken dosyaya yazılmaz");
+        ver(&mut p, Mesaj::Birak);
+        ver(&mut p, Mesaj::Surukle(400.0));
+        assert_eq!((p.enler().0, p.yazilan.sol_en), (SOL_SINIR.0, SOL_SINIR.0));
+        // Sağ panel sola çekilince genişler; ortaya hep yer kalır.
+        ver(&mut p, Mesaj::Genislik(1000.0));
+        for m in [Mesaj::Tut(Taraf::Sag), Mesaj::Surukle(680.0), Mesaj::Surukle(100.0), Mesaj::Birak] {
+            ver(&mut p, m);
+        }
+        assert_eq!((p.enler().1, p.orta_en()), (420.0, ORTA_EN));
+        ver(&mut p, Mesaj::IlkBoy(Taraf::Sag));
+        assert_eq!(p.enler().1, SAG_EN);
+        for (sol, sag) in [(520.0, 600.0), (220.0, 260.0)] {
+            (p.sol_en, p.sag_en) = (sol, sag);
+            for g in [640.0, 999.0, 1000.0, 1300.0, 2560.0] {
+                ver(&mut p, Mesaj::Genislik(g));
+                assert!(p.orta_en() >= ORTA_EN, "{g}: {:?}", p.enler());
+            }
+        }
+
+        ver(&mut p, Mesaj::Panel(Taraf::Sag));
+        ver(&mut p, Mesaj::Panel(Taraf::Sol));
+        ver(&mut p, Mesaj::Kure);
+        assert_eq!((p.enler(), p.orta_en()), ((0.0, 0.0), 2560.0));
+        assert!(!p.yazilan.sol_acik && !p.yazilan.sag_acik && !p.yazilan.kure);
+        ver(&mut p, Mesaj::Panel(Taraf::Sag));
+        assert!(p.sag_var() && p.uc_odakli() && !p.kure);
+        // Dar pencerede sağ panel yazarken açılır, sol açılınca yerini ona bırakır.
+        ver(&mut p, Mesaj::Panel(Taraf::Sag));
+        ver(&mut p, Mesaj::Genislik(800.0));
+        ver(&mut p, Mesaj::Panel(Taraf::Sag));
+        assert!(p.sag_var() && p.sohbette);
+        ver(&mut p, Mesaj::Panel(Taraf::Sol));
+        assert!(p.sol_var() && !p.sag_var());
     }
 
     #[test]

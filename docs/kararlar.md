@@ -1444,3 +1444,39 @@ tarayıcısı, açık oturumlarıyla kullanılır.
 - `chrome.tabs.goBack` kullanıcının dokunmadığı sayfaları atlıyor; geri dönmek için `history.back()`.
 - Sınırlar: iframe ve gölge DOM içi okunmaz (bazı çerez pencereleri), açılır listeden seçim yok.
 - Deneme: `scripts/tarayici_dene.sh`, Docker'da gerçek Chromium. CI'da da çalışır.
+
+## K-064 — Söz kesilince hemen susmak
+
+Söz kesme algılanıyor ama ses sürüyordu: yerel sesler cümleyi tek parça veriyor, `write()` de parça
+bitene kadar bloklanıyor. Eski cümle okunurken yeni cevap başlayınca iki ses üst üste biniyordu.
+Oynatıcı artık 40 ms'lik dilimlerle yazıyor; iptalde `abort()` ile karttaki tampon da atılıyor.
+
+## K-065 — Küre beklerken önde 60 kare
+
+Pencere odaktayken beklemede 30 yerine 60 kare çiziliyor (K-054'ün o satırı değişti); arkadayken 10
+kalıyor. Ölçüm, tek çekirdeğin yüzdesi: 10 fps %1,6–2,8, 30 fps %3,8, 60 fps %6,9–8,1. Ekran kartında
+ayırt edilebilir bir fark çıkmadı.
+
+## K-066 — Yan paneller boyutlanır ve kapanır
+
+- Panelle terminal arasındaki kenar sürüklenir, çift tıklayınca panel ilk boyuna döner. Ortaya hep en az
+  360 piksel kalır. Alt çubuğun iki ucundaki düğmeler (Ctrl+Shift+B, Ctrl+Shift+I) panelleri açıp kapatır.
+- Hologram ayrıca gizlenebilir, sohbet kalır. Gizliyken ya da sağ panel kapalıyken hiç çizilmez.
+- Hepsi `~/.config/arixsa/pencere.json` dosyasında; sürüklerken değil, bırakınca yazılır.
+
+| Beklerken, pencere önde | tek çekirdeğin yüzdesi |
+|---|---|
+| hologram açık (60 kare) | 7,6 |
+| hologram gizli ya da sağ panel kapalı | 0,4–0,7 |
+
+`--goruntu` sürükleme sürerken çekilirse o panelin yazıları görüntüde eksik çıkabilir: iced ekran
+görüntüsünü yeniden çizmeden, eski kayıttan alıyor. Ekrandaki kareler etkilenmez.
+
+## K-067 — Bağlantı ve araç bilgisi üst şeritte
+
+Üst şeritteki düğme bağlantıları ve araç sayısını gösterir; tıklayınca bütün araçlar, açıklamaları ve
+onay isteyip istemedikleri listelenir. Liste motordan gelir (`tools/dokum.py`), pencerede kopyası yok.
+
+- ClickUp ve Gmail her soruda ayrı bir süreçle bağlanır, sürekli açık bağlantı yoktur. Bu yüzden canlı
+  durum yerine son kullanımın sonucu yazar; sınamak için arka planda model çalıştırılmaz.
+- Tarayıcı bağlanınca ya da kopunca, ses hazır olunca ve her cevaptan sonra liste değiştiyse yenilenir.
