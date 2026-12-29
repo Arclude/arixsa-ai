@@ -38,6 +38,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libportaudio2
       - run: uv sync --locked --extra router --extra yerel --extra mcp --extra google
       - run: uv run --no-sync ruff check src tests
+      - name: Ses algılama modelleri (uygulama ilk açılışta kendisi indirir)
+        run: uv run --no-sync python -c "from openwakeword.utils import download_models as i; i(['hey_arixsa'])"
       - run: uv run --no-sync pytest -q
 
   pencere:
@@ -93,9 +95,13 @@ jobs:
           ~/.local/bin/arixsa --help
           "$(uv tool dir)/jarvis/bin/python" - <<'PY'
           import asyncio
+          from openwakeword.vad import VAD
+          from jarvis.audio.wake import WakeWordDetector
           from jarvis.config import load_config
           from jarvis.tts import tts_olustur
           cfg = load_config()
+          WakeWordDetector(cfg.wake)
+          VAD()
           ses = asyncio.run(tts_olustur(cfg).synthesize("Merhaba, saat 14:30."))
           assert len(ses) > cfg.tts.sample_rate, len(ses)
           PY
