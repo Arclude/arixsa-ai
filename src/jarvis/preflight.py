@@ -391,6 +391,17 @@ def _yerel_ses_kontrolleri(cfg) -> list[Sonuc]:
             )
         else:
             out.append(Sonuc("ok", "Canora sesi", "elif"))
+    elif cfg.tts.provider == "enpe":
+        from .tts.canora import eksik_dosyalar
+        from .tts.enpe import DOSYALAR
+
+        if eksik := eksik_dosyalar(cfg.tts.enpe_yolu, DOSYALAR[cfg.tts.enpe_kip]):
+            out.append(
+                Sonuc("hata", "Enpe sesi", f"indirilmemiş: {', '.join(eksik)}",
+                      "uv run python -m jarvis.tts.enpe")
+            )
+        else:
+            out.append(Sonuc("ok", "Enpe sesi", f"{cfg.tts.enpe_ses} ({cfg.tts.enpe_kip})"))
     elif not cfg.tts.voice_id:
         out.append(
             Sonuc("hata", "TTS voice_id", "seçilmedi",

@@ -92,13 +92,13 @@ else
   ln -sf "$KOK/.venv/bin/jarvis" "$HOME/.local/bin/jarvis"
 fi
 
-# Arixsa'nın sesi (~164 MB, bir kez iner). İnternet yoksa kurulum sürsün.
+# Arixsa'nın sesi (~84 MB, bir kez iner). İnternet yoksa kurulum sürsün.
 if [[ "${1:-}" == "--sabit" ]]; then
   SES_PY="$(uv tool dir)/jarvis/bin/python"
 else
   SES_PY="$KOK/.venv/bin/python"
 fi
-"$SES_PY" -m jarvis.tts.canora || sarı "  ⚠ Ses indirilemedi; sonra: $SES_PY -m jarvis.tts.canora"
+"$SES_PY" -m jarvis.tts.enpe || sarı "  ⚠ Ses indirilemedi; sonra: $SES_PY -m jarvis.tts.enpe"
 
 CALISTIR="$HOME/.local/bin/arixsa"
 

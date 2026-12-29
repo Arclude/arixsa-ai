@@ -12,6 +12,7 @@ import os
 import tomllib
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -174,6 +175,7 @@ class TtsCfg(BaseModel):
     # "elevenlabs" = bulut, API anahtarı gerekir.
     # "piper"      = yerel, çevrimdışı, erkek sesi; en hızlısı.
     # "canora"     = yerel, çevrimdışı, kadın sesi (K-057).
+    # "enpe"       = yerel, çevrimdışı, kadın sesi; Canora'dan hızlı (K-059).
     provider: str = "elevenlabs"
     model: str = "eleven_flash_v2_5"
     voice_id: str = ""
@@ -185,11 +187,15 @@ class TtsCfg(BaseModel):
     piper_data_dir: str = "~/.local/share/jarvis/piper"
     # --- yalnızca provider="canora" ---
     canora_data_dir: str = "~/.local/share/jarvis/canora"
+    # --- yalnızca provider="enpe" ---
+    enpe_ses: Literal["kadin_1", "kadin_2", "kadin_3", "kadin_4"] = "kadin_4"
+    enpe_kip: Literal["turbo6", "studio"] = "turbo6"
+    enpe_data_dir: str = "~/.local/share/jarvis/enpe"
 
     @field_validator("provider")
     @classmethod
     def _provider(cls, v: str) -> str:
-        allowed = {"elevenlabs", "piper", "canora"}
+        allowed = {"elevenlabs", "piper", "canora", "enpe"}
         if v not in allowed:
             raise ValueError(f"[tts] provider {sorted(allowed)} içinden biri olmalı")
         return v
@@ -203,6 +209,10 @@ class TtsCfg(BaseModel):
         return _expand(self.canora_data_dir)
 
     @property
+    def enpe_yolu(self) -> Path:
+        return _expand(self.enpe_data_dir)
+
+    @property
     def sample_rate(self) -> int:
         """Oynatıcının açılacağı hız. Yanlışsa ses tiz/pes çalar.
 
@@ -211,7 +221,7 @@ class TtsCfg(BaseModel):
         """
         if self.provider == "piper":
             return 22050
-        if self.provider == "canora":
+        if self.provider in ("canora", "enpe"):
             return 24000
         if self.output_format.startswith("pcm_"):
             return int(self.output_format.removeprefix("pcm_"))

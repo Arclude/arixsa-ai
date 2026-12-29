@@ -122,14 +122,10 @@ def _bol(fonemler: str, azami: int = _AZAMI_FONEM) -> list[str]:
 
 class CanoraTTS:
     sample_rate = HIZ
+    ad = "Canora"
 
     def __init__(self, cfg: TtsCfg) -> None:
-        self._dizin = cfg.canora_yolu
-        if eksik := eksik_dosyalar(self._dizin):
-            raise ValueError(
-                f"Canora sesi bulunamadı: {self._dizin} ({', '.join(eksik)})\n"
-                "İndir: uv run python -m jarvis.tts.canora"
-            )
+        self._hazirla(cfg)
         self._oturum = None
         self._kilit = asyncio.Lock()
         # Söz kesilince asyncio kilidi bırakılır ama iş parçacığı sürer; espeak
@@ -137,6 +133,14 @@ class CanoraTTS:
         self._is_kilidi = threading.Lock()
         if cfg.cache_enabled:
             _ONBELLEK.mkdir(parents=True, exist_ok=True)
+
+    def _hazirla(self, cfg: TtsCfg) -> None:
+        self._dizin = cfg.canora_yolu
+        if eksik := eksik_dosyalar(self._dizin):
+            raise ValueError(
+                f"Canora sesi bulunamadı: {self._dizin} ({', '.join(eksik)})\n"
+                "İndir: uv run python -m jarvis.tts.canora"
+            )
 
     async def aclose(self) -> None:
         self._oturum = None
@@ -207,7 +211,7 @@ class CanoraTTS:
             try:
                 return await asyncio.to_thread(self._uret, metin)
             except Exception as exc:  # noqa: BLE001
-                raise TtsError(f"Canora seslendiremedi: {exc}") from exc
+                raise TtsError(f"{self.ad} seslendiremedi: {exc}") from exc
 
     async def isit(self) -> None:
         """Modeli yükler: hazır cevaplar diskteyken yükleme ilk gerçek cümleye kalırdı."""
@@ -222,22 +226,23 @@ class CanoraTTS:
 # --------------------------------------------------------------------------- #
 
 
-def eksik_dosyalar(dizin: Path) -> list[str]:
-    return [ad for ad in DOSYALAR if not (dizin / ad).is_file()]
+def eksik_dosyalar(dizin: Path, dosyalar: dict | None = None) -> list[str]:
+    return [ad for ad in dosyalar or DOSYALAR if not (dizin / ad).is_file()]
 
 
-def indir(dizin: Path) -> None:
+def indir(dizin: Path, dosyalar: dict | None = None, kaynak: str = _KAYNAK) -> None:
     """Eksik dosyaları indirir. Özeti tutmayan dosya yerine konmaz."""
     import httpx
 
+    dosyalar = dosyalar or DOSYALAR
     dizin.mkdir(parents=True, exist_ok=True)
-    for ad in eksik_dosyalar(dizin):
-        yol, beklenen = DOSYALAR[ad]
+    for ad in eksik_dosyalar(dizin, dosyalar):
+        yol, beklenen = dosyalar[ad]
         gecici = dizin / f"{ad}.yarim"
         ozet = hashlib.sha256()
         print(f"İndiriliyor: {ad}", flush=True)
         try:
-            with httpx.stream("GET", _KAYNAK + yol, follow_redirects=True, timeout=60) as c:
+            with httpx.stream("GET", kaynak + yol, follow_redirects=True, timeout=60) as c:
                 c.raise_for_status()
                 with gecici.open("wb") as f:
                     for parca in c.iter_bytes():

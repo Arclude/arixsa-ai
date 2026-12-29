@@ -82,8 +82,8 @@ AYARLAR = (
     ),
     Ayar(
         "tts.provider", "Konuşma", "Arixsa'nın sesi",
-        "Elif daha doğaldır, uzun cümlelere yaklaşık 1 sn geç başlar. Eski ses hemen başlar.",
-        (("canora", "Elif (kadın)"), ("piper", "Eski ses (erkek)")),
+        "Yeni kadın sesi hemen başlar. Elif uzun cümlelere yaklaşık 1 sn geç başlar.",
+        (("enpe", "Kadın"), ("canora", "Elif (kadın)"), ("piper", "Eski ses (erkek)")),
         ses=True,
     ),
     Ayar(

@@ -83,7 +83,8 @@ yerel çalışıyor:
 **Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
 
 ```bash
-uv run python -m jarvis.tts.canora                          # kadın sesi (varsayılan)
+uv run python -m jarvis.tts.enpe                            # kadın sesi (varsayılan)
+uv run python -m jarvis.tts.canora                          # öteki kadın sesi, Elif
 uv run python -m piper.download_voices tr_TR-dfki-medium \
     --data-dir ~/.local/share/jarvis/piper
 ```
@@ -282,7 +283,7 @@ config/     jarvis.toml (ayarlar), allowlist.toml (beyaz liste),
 src/jarvis/
   audio/    capture, wake (openWakeWord), vad (Silero), player
   stt/      deepgram (WebSocket streaming), yerel (faster-whisper)
-  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), canora (kadın sesi)
+  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), enpe ve canora (kadın sesi)
   brain/    agent (Claude tool_runner + web arama),
             openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman

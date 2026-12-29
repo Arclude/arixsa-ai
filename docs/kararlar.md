@@ -1366,3 +1366,21 @@ gerçek bir kişinin sesi değil. Yapımcı eğitim verisinin kaynağını yazm�
 - **Komut tanıma modeli** `~/.cache/jarvis/gomme` altında. Önceden `/tmp`'deydi ve her yeniden
   başlatmada iniyordu: hazır olması 29,8 → 3,2 sn.
 - **Rust'a geçirilmedi:** Belleğin çoğu Python'un değil modellerin; aynı modeller yine yüklenirdi.
+
+## K-059 — Kadın sesi: Enpe `kadin_4`, turbo6
+
+Canora'nın sesi kullanıcıya Azeri ağzı gibi geldi. Olası neden: espeak "ben, sen, gel" sözcüklerini
+açık `æ` ile yazıyor. Dinlenen adaylar arasından [Enpe AI TTS](https://huggingface.co/Enpeai/enpe-ai-tts)
+seçildi: Apache-2.0, metni harflerden okur, espeak kullanmaz.
+
+| | ortalama cümle | RAM |
+|---|---|---|
+| Canora `elif` | 1,1 sn | 329 MB |
+| **Enpe `kadin_4`, turbo6** | 0,21 sn | 98 MB |
+
+- `studio` kipi biraz daha doğal, yaklaşık 5 kat yavaş: `[tts] enpe_kip`, sonra `python -m jarvis.tts.enpe`.
+- Model rakam bilmez; sayı, saat ve tarihi Canora'nın `normalize` işlevi yazıya çevirir.
+- turbo6'da koşulsuz çözücü geçişi atlanır (yönlendirme 1,0): sonuç aynı, iş yarı yarıya.
+- Whisper on cümlenin sekizini doğru duydu; "ClickUp" ve "Arixsa" için ayrı okunuş yazıldı.
+  "Gmail" hâlâ net değil.
+- Canora ve Piper ayarlar penceresinde seçenek olarak duruyor.

@@ -74,7 +74,8 @@ keyterms = ["Arixsa", "Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kat
 [tts]
 # "elevenlabs" = bulut (API anahtarı). "piper" = yerel, erkek sesi, en hızlısı.
 # "canora" = yerel, kadın sesi "elif"; ortalama cümle ~1,1 sn sürer (K-057).
-provider = "canora"
+# "enpe" = yerel, kadın sesi; ortalama cümle ~0,2 sn (K-059).
+provider = "enpe"
 model = "eleven_flash_v2_5"      # ~75ms, Türkçe destekli
 voice_id = ""                    # ZORUNLU: elevenlabs.io'dan Türkçe bir ses seç
 output_format = "pcm_16000"      # PCM = mp3 çözücü gerekmez
@@ -83,6 +84,9 @@ cache_enabled = true             # sık cevaplar diske yazılır (maliyet $0)
 # --- yalnızca provider="piper" ---
 piper_voice = "tr_TR-dfki-medium"          # Türkçe için mevcut tek Piper sesi
 piper_data_dir = "~/.local/share/jarvis/piper"
+# --- yalnızca provider="enpe" ---
+enpe_ses = "kadin_4"             # kadin_1 … kadin_4
+enpe_kip = "turbo6"              # "studio" biraz daha doğal, ~5 kat yavaş; değişince: python -m jarvis.tts.enpe
 
 [brain]
 # "anthropic" = api.anthropic.com. "openai" = /v1/chat/completions konuşan
