@@ -54,6 +54,7 @@ jobs:
         with:
           workspaces: masaustu
       - run: cargo test --locked
+        timeout-minutes: 15
         working-directory: masaustu
 
   paket:

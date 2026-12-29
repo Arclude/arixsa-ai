@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -86,6 +86,8 @@ impl From<Boyut> for WindowSize {
     }
 }
 
+/// Kapanan terminalin kabuğu bu sürede çıkmazsa zorla kapatılır.
+const KAPANMA_SURESI: std::time::Duration = std::time::Duration::from_secs(3);
 const KABUKLAR: [&str; 7] = ["zsh", "bash", "fish", "sh", "dash", "nu", "ksh"];
 
 /// En son yerleşen terminalin boyutu: yenisi büyük olasılıkla aynı boyda açılacak.
@@ -108,6 +110,8 @@ pub struct Uc {
     boyut: Mutex<Boyut>,
     kabuk: u32,
     fd: OwnedFd,
+    /// Kabuğun pidfd'si: numara başka sürece geçse de yanlış süreç kapatılmaz.
+    surec: Option<OwnedFd>,
 }
 
 impl Uc {
@@ -131,6 +135,11 @@ impl Uc {
         let pty = tty::new(&secenek, boyut.into(), no)?;
         let kabuk = pty.child().id();
         let fd = OwnedFd::from(pty.file().try_clone()?);
+        // SAFETY: kabuk henüz beklenmedi, numarası geçerli; dönen tanıtıcı yalnızca bizim.
+        let surec = unsafe {
+            let p = libc::syscall(libc::SYS_pidfd_open, kabuk, 0) as i32;
+            (p >= 0).then(|| OwnedFd::from_raw_fd(p))
+        };
 
         let bekliyor = Arc::new(AtomicBool::new(false));
         let vekil = Vekil { no, bekliyor: bekliyor.clone() };
@@ -150,6 +159,7 @@ impl Uc {
             boyut: Mutex::new(boyut),
             kabuk,
             fd,
+            surec,
         }))
     }
 
@@ -330,6 +340,28 @@ impl Uc {
 impl Drop for Uc {
     fn drop(&mut self) {
         let _ = self.gonderici.send(Msg::Shutdown);
+        // `Pty` kapanırken SIGHUP gönderip kabuğun çıkmasını süresiz bekler; yeni açılan bir kabuk
+        // sinyali kaçırabiliyor. Hiç çizilmemiş terminalde bu bekleme pencerenin iş parçacığındaydı.
+        if let Some(d) = self.dongu.get_mut().unwrap().take() {
+            std::thread::spawn(move || drop(d));
+        }
+        if let Some(p) = self.surec.take() {
+            std::thread::spawn(move || {
+                let mut b = libc::pollfd { fd: p.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: `b` geçerli tek öğe, `p` iş parçacığının sonuna dek açık.
+                unsafe {
+                    if libc::poll(&mut b, 1, KAPANMA_SURESI.as_millis() as i32) == 0 {
+                        libc::syscall(
+                            libc::SYS_pidfd_send_signal,
+                            p.as_raw_fd(),
+                            libc::SIGKILL,
+                            std::ptr::null::<libc::siginfo_t>(),
+                            0,
+                        );
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -422,6 +454,26 @@ mod testler {
         uc.tusla(b"merhaba\r".to_vec());
         let e = bekle(&uc, |e| e.contains("30 100"));
         assert!(e.contains("[merhaba]") && e.contains("30 100"), "{e:?}");
+    }
+
+    /// Çizilmeden kapanan terminal, kapanma isteğini duymayan kabuğu beklerken pencereyi dondurmasın.
+    #[test]
+    fn inatci_kabuk_pencereyi_dondurmaz() {
+        let k = ["/bin/sh", "-c", "trap '' HUP; sleep 9; :"].map(String::from).to_vec();
+        let uc = Uc::ac(1, Some("/".into()), Some(k)).unwrap();
+        let pid = uc.kabuk as i32;
+        std::thread::sleep(Duration::from_millis(300));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(uc);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok(), "kapatma bekletti");
+        let son = Instant::now() + KAPANMA_SURESI + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < son, "kabuk hâlâ çalışıyor");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
