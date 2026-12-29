@@ -20,7 +20,7 @@ rm -f "$HEDEF/.gitignore"
 uv export --locked --all-extras --no-dev --no-emit-project --no-hashes --quiet -o "$HEDEF/kisitlar.txt"
 
 install -m 755 scripts/install.sh "$HEDEF/kur.sh"
-install -m 644 scripts/arixsa.service README.md LICENSE "$HEDEF/"
+install -m 644 scripts/arixsa.service README.md README.tr.md LICENSE "$HEDEF/"
 cp -r LICENSES "$HEDEF/"
 cp -r masaustu/simgeler/menu "$HEDEF/simgeler"
 
