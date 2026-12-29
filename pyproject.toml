@@ -17,6 +17,7 @@ dependencies = [
     "websockets>=13",
     "pydantic>=2.10",
     "python-dotenv>=1.0",
+    "dbus-fast>=5.2.0",
 ]
 
 [project.optional-dependencies]
@@ -28,14 +29,22 @@ google = [
     "google-auth-oauthlib>=1.2",
     "google-auth-httplib2>=0.2",
 ]
-gui = [
-    "pyside6>=6.8",
-    "qasync>=0.27",
+yerel = [
+    "faster-whisper>=1.1",
+    "piper-tts>=1.2",
+]
+# NVIDIA kartında whisper'ı GPU'da koşturur. ctranslate2 CUDA'yı zaten
+# destekliyor ama cuDNN/cuBLAS'ı sistemde arıyor; bu paketler kütüphaneleri
+# venv içine koyar, sisteme hiçbir şey kurulmaz (bkz. stt/yerel.py).
+# Harici araç sunucuları (Model Context Protocol). Bkz. src/jarvis/mcp_istemci.py
+mcp = ["mcp>=1.20"]
+gpu = [
+    "nvidia-cublas-cu12>=12.3",
+    "nvidia-cudnn-cu12>=9,<10",
 ]
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"
-jarvis-gui = "jarvis.ui.gui:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]

@@ -21,6 +21,7 @@ import numpy as np
 import websockets
 
 from ..config import AudioCfg, SttCfg
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.stt")
 
@@ -116,7 +117,7 @@ class DeepgramStream:
                         metin = secenekler[0].get("transcript", "").strip()
                         if metin and mesaj.get("is_final"):
                             self._parcalar.append(metin)
-                            log.debug("Deepgram parça: %r", metin)
+                            log.debug("Deepgram parça: %r", sozler(metin))
                 elif tur == "Error":
                     log.error("Deepgram hatası: %s", mesaj)
         except asyncio.CancelledError:
@@ -142,6 +143,12 @@ class DeepgramStream:
             await self._ws.send(pcm)
         except websockets.ConnectionClosed:
             log.warning("Deepgram bağlantısı ses gönderilirken kapandı")
+
+    def on_cozumle(self) -> None:
+        """Yalnızca yerel STT'de anlamlı: Deepgram zaten akarken çözüyor."""
+
+    def on_cozumu_birak(self) -> None:
+        """Bkz. `on_cozumle`."""
 
     async def finish(self) -> str:
         """Akışı kapat, kalan transkripti bekle ve tam metni dön."""

@@ -23,7 +23,7 @@ from jarvis.brain.turkce_sayi import metinden_sayi_cikar, sayiya_cevir
 from jarvis.config import RouterCfg, load_config
 from jarvis.security.confirm import OtomatikRet
 from jarvis.security.policy import Politika, Risk, politika_ayarla
-from jarvis.tools import desktop, files, shell  # noqa: F401 — araçları kaydeder
+from jarvis.tools import desktop, files, notes, shell, web  # noqa: F401 — araçları kaydeder
 from jarvis.tools.registry import KAYIT
 
 fastembed = pytest.importorskip("fastembed", reason="router ekstrası kurulu değil")
@@ -276,3 +276,42 @@ def test_turkce_sayi(girdi: str, beklenen: int | None) -> None:
 )
 def test_metinden_sayi(girdi: str, beklenen: int | None) -> None:
     assert metinden_sayi_cikar(girdi) == beklenen
+
+
+# --------------------------------------------------------------------------- #
+# Komuta karışan uyandırma sözü (K-039) — yazımlar gerçek günlükten
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(("ham", "komut"), [
+    ("Arixsa, müziği durdur.", "müziği durdur."),
+    ("Hey Arixsa saat kaç", "saat kaç"),
+    ("Hey, Arixsa.", ""),
+    ("Hei Arixsa!", ""),
+    ("Hey Arixa!", ""),
+    ("Hey Ericksan.", ""),
+    ("Arixsa, Arixsa, Arixsa.", ""),
+    # Dokunulmaması gerekenler
+    ("Arixsa'yı anlat", "Arixsa'yı anlat"),
+    ("Arixsa’nın adı ne", "Arixsa’nın adı ne"),
+    ("Ericksan kim", "Ericksan kim"),
+    ("Hey gidi günler", "Hey gidi günler"),
+    ("müziği durdur Arixsa", "müziği durdur Arixsa"),
+])
+def test_cagri_ayiklanir(ham: str, komut: str) -> None:
+    from jarvis.brain.router import cagriyi_ayikla
+
+    assert cagriyi_ayikla(ham) == komut
+
+
+@pytest.mark.asyncio
+async def test_yalniz_ad_modele_gitmez(router) -> None:
+    y = await router.yonlendir("Hey Arixsa!")
+    assert y.hizli_yol and y.cevap == "Efendim?"
+
+
+def test_adli_komut_hizli_yolda_eslesir(router) -> None:
+    from jarvis.brain.router import cagriyi_ayikla
+
+    eslesme = router._eslestirici.esle(cagriyi_ayikla("Arixsa, müziği durdur."))
+    assert eslesme is not None and eslesme.niyet.ad == "medya_durdur"

@@ -24,7 +24,7 @@ class SayanOnaylayici:
         self.cevap = cevap
         self.cagrilar: list[tuple[str, Risk]] = []
 
-    async def sor(self, baslik: str, soru: str, risk: Risk) -> bool:
+    async def sor(self, baslik: str, soru: str, risk: Risk, sozlu: str = "") -> bool:
         self.cagrilar.append((baslik, risk))
         return self.cevap
 
@@ -143,16 +143,16 @@ async def test_onay_parametreleri_tam_gosterir() -> None:
     yakalanan: list[str] = []
 
     class Yakalayan:
-        async def sor(self, baslik: str, soru: str, risk: Risk) -> bool:  # noqa: ARG002
+        async def sor(self, baslik: str, soru: str, risk: Risk, sozlu: str = "") -> bool:  # noqa: ARG002
             yakalanan.append(soru)
             return False
 
     politika = Politika(Yakalayan())
     await politika.yetkilendir(
-        "dosya_sil", Risk.YUKSEK, {"yol": "/home/toygar/Belgeler/önemli.txt"}
+        "dosya_sil", Risk.YUKSEK, {"yol": "/home/kullanici/Belgeler/önemli.txt"}
     )
 
-    assert "/home/toygar/Belgeler/önemli.txt" in yakalanan[0]
+    assert "/home/kullanici/Belgeler/önemli.txt" in yakalanan[0]
     assert "dosya_sil" in yakalanan[0]
 
 

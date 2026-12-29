@@ -3,14 +3,26 @@
 
 [audio]
 # Boş string = PipeWire varsayılan cihazı. `wpctl status` ile isim görebilirsin.
-input_device = ""
-output_device = ""
+# Barge-in için ikisi de "pulse" olmalı + aşağıdaki yankısız düğümler.
+input_device = "pulse"
+output_device = "pulse"
+# Akustik yankı bastırma düğümleri (kurulum: docs/ses-yankisi.md).
+# Boş bırakılırsa sistemin varsayılan cihazları kullanılır ve barge-in
+# güvenilmez olur — JARVIS kendi sesini duyup kendini keser.
+pulse_source = "jarvis-echo-cancel-source"
+pulse_sink = "jarvis-echo-cancel-sink"
 sample_rate = 16000        # openWakeWord ve Deepgram 16kHz bekler
 frame_ms = 80              # yakalama çerçevesi (openWakeWord 1280 örnek = 80ms sever)
 
 [wake]
-model = "hey_jarvis"       # openWakeWord hazır modeli — eğitim gerekmez
-threshold = 0.5            # yükselt = daha az yanlış tetikleme
+# Kendi eğittiğimiz model: src/jarvis/audio/modeller/hey_arixsa.onnx (K-036).
+# Eskisine dönmek için: model = "hey_jarvis", threshold = 0.30
+model = "hey_arixsa"
+# Yapay test seslerinde akan ses ölçümü (yakalama / arka planda saatte yanlış uyanma):
+#   0.60 → %99 / 1,4   |   0.70 → %99 / 0,5   |   0.80 → %97 / 0,3
+threshold = 0.70           # yükselt = daha az yanlış tetikleme
+# Cevap sonrası uyandırma kelimesi istemeden komut kabul edilen süre (0 = kapalı)
+followup_s = 8.0
 cooldown_s = 2.0           # tetikleme sonrası yeniden tetiklenmeme süresi
 # "onnx" zorunlu: tflite-runtime 2.14 NumPy 1.x'e karşı derlenmiş ve
 # NumPy 2.x ile çöküyor (_ARRAY_API not found). Bkz. docs/kararlar.md K-007
@@ -19,35 +31,110 @@ beep_on_wake = true
 
 [vad]
 threshold = 0.5
-silence_ms = 700           # bu kadar sessizlik = konuşma bitti
-prespeech_ms = 300         # tetiklemeden önceki sesi de gönder (ilk hece kaçmasın)
+# Bu kadar sessizlik = konuşma bitti. Doğrudan gecikme: burada beklenen her ms
+# cevaba biniyor. Üretimdeki sesli ajanlar 500-800ms bandında çalışıyor.
+# 80ms çerçevede sayıldığı için gerçek eşik bir üst katına yuvarlanır.
+# 500 cümle ortasındaki duraksamada sözü kesiyordu (K-050).
+silence_ms = 800
+# Tetiklemeden önceki sesi de gönder. Konuşmanın başladığı 240-320 ms sonra
+# anlaşılıyor; az alınınca "Spotify'ı aç" → "Poitifayat" oluyordu (K-050).
+prespeech_ms = 800
 max_utterance_s = 20       # güvenlik tavanı
+# Cevabın ortasında konuşunca JARVIS susar. AEC kurulu olmadan açma!
+barge_in = true
+barge_in_cerceve = 4       # 4 × 80ms = 320ms konuşma → kes
 
 [stt]
-provider = "deepgram"
-model = "nova-3"
+# "deepgram" = bulut (API anahtarı). "yerel" = faster-whisper, çevrimdışı.
+provider = "yerel"
+model = "nova-3"                 # yalnızca provider="deepgram"
+# --- yalnızca provider="yerel" --- (ölçüm: docs/kararlar.md K-018, K-024)
+# GPU'suz makinede: yerel_model="small", yerel_cihaz="cpu", hesap="int8".
+# CUDA yoksa kod uyarıp CPU'ya düşer ama turbo CPU'da çok yavaş kalır.
+yerel_model = "large-v3-turbo"   # gürültüde tam doğru; small hece düşürüyor
+yerel_cihaz = "cuda"             # `uv sync --extra gpu` cuDNN/cuBLAS'ı venv'e kurar
+# float16'nın yarısı kadar ekran kartı belleği, aynı hız (K-037).
+yerel_hesap_tipi = "int8_float16"  # CPU'da çalışmaz — cuda dışında int8 kullan
+# Bu kadar saniye konuşulmazsa model karttan RAM'e alınır (~1,2 GB → ~100 MB);
+# "Hey Arixsa" deyince siz konuşurken geri yüklenir. 0 = hep kartta kalsın.
+yerel_bosalt_s = 30
+yerel_is_parcacigi = 6
+yerel_beam = 5                   # gerçek mikrofonda doğruluk için gerekli
+yerel_vad_filtre = true          # sessizliği kırpar: hem daha doğru hem 4x hızlı
 language = "tr"
+# Whisper'a örnek cümle. Yalnızca ad listesi verilince "Spotify'ı aç" → "Spotify
+# Watch" oluyordu; cümle verilince kısa komutlarda 32'de 17 → 26 doğru (K-050).
+# "task" geçmeyince "taslara", "kaskları" duyuluyordu (K-055).
+# "Onaylıyorum" YAZMA: gürültüden uydurulursa bir işi onaylamış olur.
+yerel_ipucu = "Hey Arixsa, Spotify'ı aç. Firefox'u kapat, sesi kıs. ClickUp'taki tasklara bak. Konsole, Dolphin, Kate, Discord, Obsidian, Brave, VLC, Belgeler."
 # Deepgram keyterm prompting: yanlış duyulan özel adları buraya ekle
-keyterms = ["Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
+keyterms = ["Arixsa", "Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
 
 [tts]
-provider = "elevenlabs"
+# "elevenlabs" = bulut (API anahtarı). "piper" = yerel, erkek sesi, en hızlısı.
+# "canora" = yerel, kadın sesi "elif"; ortalama cümle ~1,1 sn sürer (K-057).
+provider = "canora"
 model = "eleven_flash_v2_5"      # ~75ms, Türkçe destekli
 voice_id = ""                    # ZORUNLU: elevenlabs.io'dan Türkçe bir ses seç
 output_format = "pcm_16000"      # PCM = mp3 çözücü gerekmez
 speak_first_sentence_early = true  # ilk cümle tamamlanınca seslendirmeye başla
 cache_enabled = true             # sık cevaplar diske yazılır (maliyet $0)
+# --- yalnızca provider="piper" ---
+piper_voice = "tr_TR-dfki-medium"          # Türkçe için mevcut tek Piper sesi
+piper_data_dir = "~/.local/share/jarvis/piper"
 
 [brain]
-model = "claude-opus-5"
+# "anthropic" = api.anthropic.com. "openai" = /v1/chat/completions konuşan
+# her sağlayıcı (Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama).
+# "claude_code" = bilgisayardaki Claude Code girişi; API kredisi gerekmez,
+# abonelik limitinden düşer (docs/kararlar.md K-046). Bu durumda aşağıdaki
+# model + base_url YEDEK modeldir: Claude hata verirse ya da limit dolarsa o cevaplar.
+provider = "claude_code"
+
+# --- yalnızca provider="claude_code" ---
+claude_model = "claude-haiku-5-5"   # ana beyin
+derin_model = "claude-opus-5-5"     # zor işler, arka planda ("" = kapalı)
+derin_effort = "medium"
+yedek = true
+
+# Ölçüm (21 araç şemasıyla, ilk cümleye kadar — docs/kararlar.md K-028):
+#   gemini-3.1-flash-lite  3953ms / araçlı 6270ms
+#   gemini-3.5-flash-lite   805ms / araçlı 1354ms   ← seçilen
+#   gemini-3.5-flash       1932ms / araçlı 3745ms
+#   gemini-3.6-flash       1781ms / araçlı 3999ms
+model = "gemini-3.5-flash-lite"
+# provider="openai" iken ZORUNLU: sağlayıcının /v1 kök adresi.
+# Gemini      : https://generativelanguage.googleapis.com/v1beta/openai
+# OpenRouter  : https://openrouter.ai/api/v1
+# yerel Ollama: http://localhost:11434/v1
+# Boş + provider="anthropic" = api.anthropic.com.
+# ANTHROPIC_BASE_URL ortam değişkeni bu satırı ezer.
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+# Kendi uç noktan Cloudflare Access arkasındaysa true yap; secrets.env'deki
+# CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET başlık olarak eklenir.
+# Açık anahtar KASITLI: sırf secrets.env'de değer var diye gönderilseydi,
+# base_url bir gün Gemini'ye çevrildiğinde Cloudflare gizli anahtarın oraya
+# sızardı. base_url boşken açılamaz.
+cf_access = false
+
+# --- provider="anthropic" ve "claude_code" ---
 # Sesli asistanda gecikme kritik: effort=low + adaptive thinking.
 # DİKKAT: thinking KAPATILMAZ — Opus 5'te thinking kapalıyken araç çağrıları
 # düz metin olarak yazılıp sessizce çalışmayabiliyor.
 effort = "low"
+prompt_cache = true
+
+# --- yalnızca provider="openai" ---
+# Sağlayıcının düşünme adımı. Düşünme = doğrudan gecikme: gemini-3.1-flash-lite
+# "none" ile 0.63-0.71 sn, açıkken 2.5-4.3 sn ölçüldü (docs/kararlar.md K-017).
+# Boş string = parametreyi hiç gönderme (kabul etmeyen sağlayıcılar için).
+# DİKKAT: gemini-3.5-flash-lite "none" gönderilince HTTP 400 veriyor; boş
+# string = parametreyi hiç gönderme. 3.1-flash-lite'ta "none" gerekliydi.
+reasoning_effort = ""
+
 max_tokens = 2048
 max_tool_iterations = 8
-prompt_cache = true
-# Daha ucuz/hızlı alternatif: "claude-sonnet-5"
 
 [router]
 # Hızlı yol: katalogdaki komutlar LLM'e hiç gitmez (~50ms, $0).
@@ -77,6 +164,24 @@ azami_arama = 5           # tur başına azami arama sayısı (maliyet tavanı)
 allowed_file_roots = ["~/Belgeler", "~/İndirilenler", "~/Masaüstü", "~/Resimler"]
 confirm_timeout_s = 30     # onay diyaloğu bu sürede cevaplanmazsa REDDEDİLİR
 confirm_voice_readback = true   # onay metnini sesli de oku
+
+[mcp]
+# Harici araç sunucuları (Model Context Protocol). Kurulum: uv sync --all-extras
+# Her sunucunun araçları modele "sunucu__arac" adıyla verilir.
+# GÜVENLİK: her MCP aracı varsayılan olarak ONAY ister. Onaysız çalışmasını
+# istediğin salt okunur araçları dusuk_riskli'ye yaz (bkz. docs/kararlar.md K-031).
+baglanti_zaman_asimi_s = 20
+cagri_zaman_asimi_s = 60
+azami_karakter = 8000      # araç çıktısı bundan uzunsa kırpılır
+
+# Örnek — açmak için başındaki # işaretlerini kaldır:
+# [[mcp.sunucular]]
+# ad = "github"
+# komut = "npx"
+# argumanlar = ["-y", "@modelcontextprotocol/server-github"]
+# ortam = ["GITHUB_PERSONAL_ACCESS_TOKEN"]   # değeri secrets.env'de
+# yalnizca = ["search_repositories", "list_issues", "get_issue"]
+# dusuk_riskli = ["search_repositories", "list_issues", "get_issue"]
 
 [log]
 level = "INFO"

@@ -64,6 +64,13 @@ def setup_logging(level: str = "INFO", log_dir: Path | None = None, timings: boo
         logging.getLogger(isim).setLevel(logging.WARNING)
 
 
+def sozler(metin: str) -> str:
+    """Günlüğe yazılacak konuşma; `[log] konusmalar` kapalıysa yerine uzunluğu."""
+    from .config import load_config
+
+    return metin if load_config().log.konusmalar else f"<{len(metin)} harf, metin yazılmadı>"
+
+
 @contextmanager
 def stage(name: str, logger: logging.Logger | None = None) -> Iterator[dict]:
     """Bir aşamanın süresini ölçer.
@@ -85,10 +92,23 @@ def stage(name: str, logger: logging.Logger | None = None) -> Iterator[dict]:
             log.info("⏱  %-14s %6.0fms %s", name, ms, detay)
 
 
-class TurnTimer:
-    """Bir sesli turun uçtan uca bütçesini takip eder.
+ILK_SES = "ilk-ses"
+KONUSMA_SONU = "konuşma-sonu"
 
-    Kabul kriteri: wake → ilk ses < 2000ms.
+
+class TurnTimer:
+    """Bir sesli turun gecikme bütçesini takip eder.
+
+    Bütçeye giren tek şey **konuşma sonu → ilk duyulabilir ses**. İkisi de
+    bütçe dışı:
+
+    * Kullanıcının ne kadar konuştuğu bizim elimizde değil. Bunu saymak,
+      uzun konuşan kullanıcıyı yavaş sistem gibi gösteriyordu.
+    * Cevabın çalma süresi de öyle; uzun cevap turu uzatır ama gecikme hissi
+      ilk sesle biter.
+
+    Sektörde ölçülen sayı da bu (STT 200-500 + LLM 150-400 + TTS 200-400,
+    toplam hedef 600-900 ms).
     """
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
@@ -97,7 +117,20 @@ class TurnTimer:
         self._isaretler: list[tuple[str, float]] = []
 
     def mark(self, name: str) -> None:
-        self._isaretler.append((name, (time.perf_counter() - self._t0) * 1000))
+        self.mark_at(name, time.perf_counter())
+
+    def mark_at(self, name: str, ts: float) -> None:
+        """Geçmişte kalmış bir anı işaretle (`time.perf_counter()` değeri).
+
+        İlk ses, oynatıcının kendi iş parçacığında damgalanıyor ve biz onu
+        ancak sonradan öğreniyoruz. `asamalar()` ardışık farkları döndürdüğü
+        için işaretler sıralı tutulmalı, yoksa negatif süre çıkar.
+        """
+        kumulatif = (ts - self._t0) * 1000
+        yer = len(self._isaretler)
+        while yer > 0 and self._isaretler[yer - 1][1] > kumulatif:
+            yer -= 1
+        self._isaretler.insert(yer, (name, kumulatif))
 
     def asamalar(self) -> list[tuple[str, float]]:
         """(aşama adı, o aşamanın SÜRESİ) — kümülatif değil, fark.
@@ -113,10 +146,36 @@ class TurnTimer:
             onceki = kumulatif
         return asamalar
 
+    def _isaret_ms(self, ad: str) -> float | None:
+        for isim, ms in self._isaretler:
+            if isim == ad:
+                return ms
+        return None
+
+    def ilk_ses_ms(self) -> float | None:
+        """Turun başından ilk duyulabilir sese kadar geçen süre."""
+        return self._isaret_ms(ILK_SES)
+
+    def cevap_gecikmesi_ms(self) -> float | None:
+        """Kullanıcı sustuktan ilk sese kadar — bütçenin uygulandığı sayı."""
+        ilk_ses = self._isaret_ms(ILK_SES)
+        if ilk_ses is None:
+            return None
+        konusma_sonu = self._isaret_ms(KONUSMA_SONU)
+        return ilk_ses - konusma_sonu if konusma_sonu is not None else ilk_ses
+
     def summary(self, budget_ms: float = 2000.0) -> None:
         if not _TIMINGS_ENABLED or not self._isaretler:
             return
-        toplam = self._isaretler[-1][1]
+        tur_sonu = self._isaretler[-1][1]
         parcalar = " → ".join(f"{ad} {ms:.0f}ms" for ad, ms in self._isaretler)
-        durum = "✓" if toplam <= budget_ms else "✗ BÜTÇE AŞILDI"
-        self._log.info("⏱  TUR %s  toplam %.0fms  [%s]", durum, toplam, parcalar)
+        gecikme = self.cevap_gecikmesi_ms()
+        if gecikme is None:
+            # İptal, hata ya da boş cevap — bütçe uygulanacak bir ses yok.
+            self._log.info("⏱  TUR —  ses çıkmadı  (tur %.0fms)  [%s]", tur_sonu, parcalar)
+            return
+        durum = "✓" if gecikme <= budget_ms else "✗ BÜTÇE AŞILDI"
+        self._log.info(
+            "⏱  TUR %s  cevap gecikmesi %.0fms  (tur %.0fms)  [%s]",
+            durum, gecikme, tur_sonu, parcalar,
+        )

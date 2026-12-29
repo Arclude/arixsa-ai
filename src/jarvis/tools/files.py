@@ -20,7 +20,7 @@ from pathlib import Path
 from ..config import load_config
 from ..security.policy import Risk
 from ..security.sanitize import sarmala
-from .registry import jarvis_tool
+from .registry import Plan, jarvis_tool
 
 log = logging.getLogger("jarvis.tools.files")
 
@@ -210,8 +210,8 @@ async def dosya_ara(desen: str, dizin: str = "") -> str:
 # --------------------------------------------------------------------------- #
 
 
-@jarvis_tool(risk=Risk.YUKSEK, ornekler=["şunu dosyaya yaz", "not oluştur"])
-async def dosya_yaz(yol: str, icerik: str, ekle: bool = False) -> str:
+@jarvis_tool(risk=Risk.YUKSEK, ornekler=["şunu dosyaya yaz", "not oluştur"], planli=True)
+async def dosya_yaz(yol: str, icerik: str, ekle: bool = False) -> Plan | str:
     """Bir metin dosyasına yazar. Onay ister.
 
     Args:
@@ -227,6 +227,15 @@ async def dosya_yaz(yol: str, icerik: str, ekle: bool = False) -> str:
     if p.is_dir():
         return f"'{_kisalt(p)}' bir dizin, dosya değil."
 
+    soru = "dosyasının sonuna eklensin mi?" if ekle else "dosyası yazılsın mı?"
+    if not ekle and p.exists():
+        soru = "dosyasının üzerine yazılsın mı? Eski içeriği silinir."
+    return Plan(
+        yap=lambda: _yaz(p, icerik, ekle), ozet=f"Dosya: {p}", sozlu=f"{p.name} {soru}"
+    )
+
+
+async def _yaz(p: Path, icerik: str, ekle: bool) -> str:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a" if ekle else "w", encoding="utf-8") as fh:
@@ -239,8 +248,8 @@ async def dosya_yaz(yol: str, icerik: str, ekle: bool = False) -> str:
     return f"{p.name} dosyasına {eylem}."
 
 
-@jarvis_tool(risk=Risk.YUKSEK, ornekler=["şu dosyayı sil"])
-async def dosya_sil(yol: str) -> str:
+@jarvis_tool(risk=Risk.YUKSEK, ornekler=["şu dosyayı sil"], planli=True)
+async def dosya_sil(yol: str) -> Plan | str:
     """Bir dosyayı siler. Onay ister.
 
     Args:
@@ -258,6 +267,12 @@ async def dosya_sil(yol: str) -> str:
     if not p.is_file():
         return f"'{_kisalt(p)}' bulunamadı."
 
+    return Plan(
+        yap=lambda: _sil(p), ozet=f"Silinecek: {p}", sozlu=f"{p.name} dosyası silinsin mi?"
+    )
+
+
+async def _sil(p: Path) -> str:
     try:
         p.unlink()
     except OSError as exc:

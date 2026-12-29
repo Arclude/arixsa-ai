@@ -14,19 +14,19 @@ başlık()  { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 EKSIK=()
 
 # --------------------------------------------------------------------------- #
-başlık "1/6  Ortam kontrolü"
+başlık "1/5  Ortam kontrolü"
 
 if [[ "${XDG_SESSION_TYPE:-}" != "wayland" ]]; then
   sarı "  Uyarı: XDG_SESSION_TYPE='${XDG_SESSION_TYPE:-yok}' (wayland bekleniyordu)."
-  sarı "  JARVIS X11'de de çalışır ama kdotool/ydotool yolları Wayland için ayarlı."
+  sarı "  JARVIS X11'de de çalışır ama ydotool yolları Wayland için ayarlı."
 else
   yeşil "  ✓ Wayland oturumu"
 fi
 [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && yeşil "  ✓ KDE Plasma" \
-  || sarı "  Uyarı: KDE değil — kdialog/kdotool çalışmayabilir."
+  || sarı "  Uyarı: KDE değil — kdialog ve pencere kapatma çalışmayabilir."
 
 # --------------------------------------------------------------------------- #
-başlık "2/6  Pacman paketleri"
+başlık "2/5  Pacman paketleri"
 
 PAKETLER=(ydotool playerctl brightnessctl)
 KURULACAK=()
@@ -45,25 +45,7 @@ if (( ${#KURULACAK[@]} )); then
 fi
 
 # --------------------------------------------------------------------------- #
-başlık "3/6  kdotool (Wayland pencere kontrolü)"
-
-if command -v kdotool &>/dev/null; then
-  yeşil "  ✓ kdotool kurulu: $(command -v kdotool)"
-elif command -v cargo &>/dev/null; then
-  sarı "  cargo ile kuruluyor (birkaç dakika sürebilir)..."
-  cargo install kdotool
-  yeşil "  ✓ kuruldu → ~/.cargo/bin/kdotool"
-  grep -q 'cargo/bin' <<<"${PATH}" || sarı "  PATH'e ekle: export PATH=\"\$HOME/.cargo/bin:\$PATH\""
-else
-  sarı "  ⚠ kdotool yok ve cargo da yok."
-  sarı "    Seçenek A: sudo pacman -S rust && cargo install kdotool"
-  sarı "    Seçenek B: atla — yalnızca pencere_listele ve pencere_kapat"
-  sarı "               araçları kapanır, JARVIS'in kalanı çalışır."
-  EKSIK+=("kdotool (opsiyonel — 2 aracı kapatır)")
-fi
-
-# --------------------------------------------------------------------------- #
-başlık "4/6  ydotool daemon (Wayland tuş/fare enjeksiyonu)"
+başlık "3/5  ydotool daemon (Wayland tuş/fare enjeksiyonu)"
 
 if [[ -e /dev/uinput ]]; then
   if [[ -r /dev/uinput && -w /dev/uinput ]]; then
@@ -109,7 +91,7 @@ fi
 sarı "  Not: YDOTOOL_SOCKET=\$XDG_RUNTIME_DIR/.ydotool_socket ortam değişkenini kabuğuna ekle."
 
 # --------------------------------------------------------------------------- #
-başlık "5/6  Zaten kurulu olması gerekenler"
+başlık "4/5  Zaten kurulu olması gerekenler"
 
 for arac in wpctl kdialog notify-send wl-copy qdbus6; do
   if command -v "$arac" &>/dev/null; then
@@ -121,7 +103,7 @@ for arac in wpctl kdialog notify-send wl-copy qdbus6; do
 done
 
 # --------------------------------------------------------------------------- #
-başlık "6/6  Sırlar"
+başlık "5/5  Sırlar"
 
 SECRETS="$HOME/.config/jarvis/secrets.env"
 if [[ -f "$SECRETS" ]]; then

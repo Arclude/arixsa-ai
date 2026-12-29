@@ -55,8 +55,10 @@ class Politika:
         self._sayac = {"izin": 0, "red": 0}
 
     async def yetkilendir(
-        self, arac_adi: str, risk: Risk, parametreler: dict
+        self, arac_adi: str, risk: Risk, parametreler: dict, *, ozet: str = "", sozlu: str = ""
     ) -> Karar:
+        """`ozet` pencerede gösterilen açıklama, `sozlu` sesle sorulan sorudur.
+        İkisini de aracın kodu yazar, model değil."""
         if risk is Risk.DUSUK:
             return Karar.evet()
 
@@ -65,16 +67,17 @@ class Politika:
             return Karar.hayir("kapalı modda riskli araçlar devre dışı")
 
         detay = self._parametre_ozeti(parametreler)
-        baslik = f"JARVIS: {arac_adi}"
+        baslik = f"ARIXSA: {arac_adi}"
+        aciklama = f"{ozet}\n\n" if ozet else ""
         soru = (
-            f"JARVIS şu işlemi yapmak istiyor:\n\n"
+            f"ARIXSA şu işlemi yapmak istiyor:\n\n{aciklama}"
             f"  {arac_adi}\n"
             f"{detay}\n\n"
             f"İzin veriyor musun?"
         )
 
         log.info("Onay isteniyor: %s(%s)", arac_adi, self._tek_satir(parametreler))
-        onaylandi = await self._onaylayici.sor(baslik, soru, risk)
+        onaylandi = await self._onaylayici.sor(baslik, soru, risk, sozlu)
 
         if onaylandi:
             self._sayac["izin"] += 1

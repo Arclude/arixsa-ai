@@ -1,0 +1,27 @@
+[package]
+name = "arixsa-masaustu"
+version = "0.1.0"
+edition = "2024"
+description = "Arixsa masaüstü: terminaller, ajanlar ve sesli asistan"
+publish = false
+
+[[bin]]
+name = "arixsa"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14", features = ["wgpu", "advanced", "tokio", "canvas", "svg"] }
+alacritty_terminal = "0.26"
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.15"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+[profile.dev.package."*"]
+opt-level = 2

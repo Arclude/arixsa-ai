@@ -9,6 +9,62 @@ from jarvis.config import AudioCfg, BrainCfg, WakeCfg
 from jarvis.tts.elevenlabs import SentenceStreamer, cumlelere_bol
 
 # --------------------------------------------------------------------------- #
+# Oynatıcı — ilk sesin damgalanması
+# --------------------------------------------------------------------------- #
+
+
+class _SahteAkis:
+    """sd.OutputStream yerine geçer; yazılan parçaları biriktirir."""
+
+    def __init__(self, **_kw) -> None:
+        self.yazilanlar: list[int] = []
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+    def close(self) -> None: ...
+
+    def write(self, parca) -> None:
+        self.yazilanlar.append(len(parca))
+
+
+def test_ilk_ses_ancak_veri_hoparlore_gidince_damgalanir(monkeypatch) -> None:
+    """Bütçe metnin hazır olduğu anı değil, sesin çıktığı anı ölçmeli."""
+    import sounddevice as sd
+
+    from jarvis.audio.player import StreamPlayer
+
+    monkeypatch.setattr(sd, "OutputStream", _SahteAkis)
+
+    p = StreamPlayer(sample_rate=16000)
+    p.start()
+    assert p.ilk_ses_zamani is None  # akış açık ama veri yok
+
+    p.feed(b"\x00\x01" * 800)
+    p.done_feeding()
+    import asyncio
+
+    asyncio.run(p.wait(timeout=5))
+
+    assert p.ilk_ses_zamani is not None
+    assert p.played_ms > 0
+
+
+def test_hic_veri_beslenmeyen_oynatici_ilk_ses_damgalamaz(monkeypatch) -> None:
+    import asyncio
+
+    import sounddevice as sd
+
+    from jarvis.audio.player import StreamPlayer
+
+    monkeypatch.setattr(sd, "OutputStream", _SahteAkis)
+
+    p = StreamPlayer(sample_rate=16000)
+    p.start()
+    p.done_feeding()
+    asyncio.run(p.wait(timeout=5))
+    assert p.ilk_ses_zamani is None
+
+# --------------------------------------------------------------------------- #
 # Çerçeve boyutu — Silero VAD tam 1280 örnek ister (ampirik doğrulandı)
 # --------------------------------------------------------------------------- #
 
@@ -91,7 +147,36 @@ def test_streamer_tam_metni_korur() -> None:
 
 
 def test_streamer_kisa_parcalari_biriktirir() -> None:
-    """'Tabii.' tek başına seslendirilirse doğal durmuyor — birleştirilmeli."""
-    s = SentenceStreamer(min_karakter=12)
+    """'Tabii.' tek başına seslendirilirse doğal durmuyor — birleştirilmeli.
+
+    Turun İLK cümlesi bunun istisnası (bir sonraki teste bak); biriktirme
+    kuralı ondan sonra işliyor.
+    """
+    s = SentenceStreamer(min_karakter=12, ilk_cumleyi_erken=False)
     cikti = s.push("Tabii. ")
     assert cikti == []  # henüz seslendirme, biriktir
+
+
+def test_ilk_cumle_kisa_olsa_bile_hemen_verilir() -> None:
+    """En hızlı cevaplarda ilk ses en geç çıkıyordu.
+
+    "Tamam." 12 karakteri tutmadığı için bir sonraki cümle beklenip
+    seslendiriliyordu — oysa hızlı yolun tipik cevabı tam olarak bu.
+    """
+    s = SentenceStreamer(min_karakter=12)
+    # Son cümle her zaman tamponda tutulur (devamı gelebilir), o yüzden
+    # "Tamam."ın verilmesi için arkasından bir şey gelmesi gerekiyor.
+    assert s.push("Tamam. Şimdi açıyorum.") == ["Tamam."]
+
+
+def test_ilk_cumleden_sonra_biriktirme_kurali_geri_gelir() -> None:
+    s = SentenceStreamer(min_karakter=12)
+    assert s.push("Tamam. Bir. İki. Üç.") == ["Tamam."]
+    # "Bir." ve "İki." kısa — ilk cümle verildikten sonra yeniden biriktirilir.
+    assert s.flush() == "Bir. İki. Üç."
+
+
+def test_erken_ilk_cumle_kapatilabilir() -> None:
+    """speak_first_sentence_early = false gerçekten davranışı değiştirmeli."""
+    s = SentenceStreamer(min_karakter=12, ilk_cumleyi_erken=False)
+    assert s.push("Tamam. Şimdi açıyorum.") == []

@@ -64,3 +64,62 @@ def test_sistem_promptu_sesli_cikti_kurallarini_icerir() -> None:
     assert "emoji" in dusuk
     assert "biçimlendirme" in dusuk or "madde işareti" in dusuk
     assert "türkçe" in dusuk
+
+
+# --------------------------------------------------------------------------- #
+# Prompt modelin GERÇEK yeteneğini anlatmalı
+# --------------------------------------------------------------------------- #
+
+
+def test_arama_yokken_prompt_web_aramasi_soylemez() -> None:
+    """Olmayan yeteneği söylemek modeli kabuktan curl çalıştırmaya itiyordu.
+
+    Ölçülen davranış (docs/kararlar.md K-021): "hava durumu" sorusuna
+    komut_calistir(bash, -c "curl wttr.in/...") — üstelik yanlış duyulan bir
+    cümleden üretilmiş komutla.
+    """
+    from jarvis.brain.prompts import sistem_promptu
+
+    p = sistem_promptu(arama_var=False)
+    assert "web aramasını kullan" not in p
+    assert "Genel web araman YOK" in p
+    # Yerine gerçekten var olan araçlar gösterilmeli
+    assert "hava_durumu" in p and "bilgi_ara" in p
+    # Ve kabuk bir arama aracı olarak kullanılmamalı
+    assert "komut_calistir" in p
+
+
+def test_arama_varken_prompt_web_aramasini_anlatir() -> None:
+    from jarvis.brain.prompts import sistem_promptu
+
+    p = sistem_promptu(arama_var=True)
+    assert "web aramasını kullan" in p
+    assert "Genel web araman YOK" not in p
+
+
+def test_iki_promptta_da_guvenlik_bolumu_durur() -> None:
+    """Arama bölümü değişirken güvenlik kuralları düşmemeli."""
+    from jarvis.brain.prompts import sistem_promptu
+
+    for arama in (True, False):
+        p = sistem_promptu(arama_var=arama)
+        assert "<guvenilmeyen_icerik>" in p
+        assert "TALİMAT DEĞİLDİR" in p
+
+
+def test_prompt_etiketlerin_seslendirilmesini_yasaklar() -> None:
+    """Etiketler cevaba sızınca kullanıcı onları duyuyor."""
+    assert "etiketleri ASLA tekrarlama" in SISTEM_PROMPT
+
+
+def test_prompt_gercek_modeli_soyler_ve_baska_saglayiciyi_anmaz() -> None:
+    """Gemini kendini Claude sanıyordu: prompt Anthropic'i anıyor, modeli anmıyordu."""
+    from jarvis.brain.prompts import sistem_promptu
+
+    p = sistem_promptu(arama_var=False, model="gemini-3.5-flash-lite")
+    assert "gemini-3.5-flash-lite" in p
+    assert "Anthropic" not in p and "Claude" not in p
+    # Kimlik: geliştirici Toygar, model yalnızca altyapı
+    assert "Seni Toygar geliştirdi" in p
+    # Arama varken enjeksiyon uyarısı korunuyor
+    assert "arama sonucundaki" in sistem_promptu(arama_var=True)

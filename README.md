@@ -1,20 +1,21 @@
-# JARVIS
+# ARIXSA
 
 Türkçe sesli AI masaüstü asistanı — CachyOS / KDE Plasma / Wayland için.
 
-"Hey Jarvis" de, konuş, o da bilgisayarı yönetsin.
+"Hey Arixsa" de, konuş, o da bilgisayarı yönetsin. (Komutlar `jarvis`
+olarak kaldı — bkz. docs/kararlar.md K-035.)
 
 ```
- Mikrofon ─▶ Uyandırma (yerel) ─▶ VAD ─▶ Deepgram ─┬─▶ HIZLI YOL ──────┐
-             openWakeWord        Silero   Nova-3 tr │   ~15ms · $0      │
-             ▲ ses buraya kadar                     │                   ▼
-               bilgisayardan çıkmaz                 └─▶ Claude Opus 5 ─▶ ElevenLabs ─▶ Hoparlör
-                                                        ~1-2s · ~$0.01    Flash v2.5
+ Mikrofon ─▶ Uyandırma (yerel) ─▶ VAD ─▶ Whisper ──┬─▶ HIZLI YOL ──────┐
+             openWakeWord        Silero   base·yerel │   ~15ms · $0      │
+             ▲ ses hiç bilgisayardan                 │                   ▼
+               çıkmıyor — STT ve TTS de yerel        └─▶ DİL MODELİ ───▶ Piper ─▶ Hoparlör
+                                                        ~1s              ~0.1s·yerel
 ```
 
 **Durum:** Faz 1, 2, 4 ve masaüstü arayüzü tamamlandı — sesli döngü, hızlı yol
 yönlendirici, 19 araç, güvenlik motoru, web arama, notlar, hatırlatıcılar ve
-pencere + sistem tepsisi. Faz 3 (mail/takvim) ertelendi.
+terminalli Rust penceresi (`masaustu/`). Faz 3 (mail/takvim) ertelendi.
 
 Ölçülen: sık komutların **%67'si LLM'e hiç gitmiyor** (27 komutluk sette
 27/27 doğru, 0 yanlış araç çağrısı).
@@ -29,9 +30,9 @@ pencere + sistem tepsisi. Faz 3 (mail/takvim) ertelendi.
 ./scripts/install.sh
 ```
 
-`~/.local/bin/jarvis` ve `~/.local/bin/jarvis-gui` komutlarını kurar, uygulama
-menüsüne **JARVIS** girdisini ekler. sudo gerekmez. Bundan sonra depo dizinine
-girmeye gerek yok — menüden ya da terminalden `jarvis-gui` ile açılır.
+Ses motorunu (`jarvis`), pencereyi (`arixsa`, Rust ile derlenir), `arixsa.service`
+kullanıcı servisini ve menüdeki **Arixsa** girdisini kurar. sudo gerekmez, `uv` ve
+`cargo` gerekir. Menüden ya da terminalden `arixsa` ile açılır.
 
 Varsayılan kurulum **düzenlenebilir**: depodaki değişiklikler anında geçerli
 olur. Depoyu taşımayı düşünüyorsan `./scripts/install.sh --sabit` kullan.
@@ -47,20 +48,19 @@ Bu betik `ydotool`, `playerctl`, `brightnessctl` kurar; `ydotoold` servisini
 ayarlar; `/dev/uinput` izinlerini düzeltir; `~/.config/jarvis/secrets.env`
 şablonunu oluşturur. sudo yalnızca pacman adımında istenir.
 
-`kdotool` (pencere kontrolü) resmi depolarda yok:
-
-```bash
-sudo pacman -S rust && cargo install kdotool
-```
-
 ### 3. Geliştirme ortamı (yalnızca kodu değiştireceksen)
 
 ```bash
-uv sync --extra gui --extra router
+uv sync --all-extras          # NVIDIA yoksa: --extra router --extra yerel
 ```
 
-`gui` arayüzü (PySide6), `router` hızlı yolu (fastembed) getirir. Kurulum
-betiği ikisini de zaten çekiyor; bu adım depoda `uv run …` çalıştırmak için.
+`router` hızlı yolu (fastembed), `yerel` sesi
+(faster-whisper + piper-tts), `gpu` whisper'ı karta taşır.
+
+> **`--all-extras` kullan, tek tek ekleme.** `uv sync --extra X` ortamı *tam
+> olarak* varsayılan+X yapar ve saymadığın her ekstrayı **siler**. Örneğin
+> `uv sync --extra router`, `yerel`i kaldırır — JARVIS açılışta
+> `No module named 'piper'` / `'faster_whisper'` verir, paket dün kuruluyken bile.
 
 Python 3.11 sabitlenmiştir ve `uv` kendi kopyasını indirir — sistem Python'una
 (3.14) dokunulmaz. Nedeni [docs/kararlar.md](docs/kararlar.md) K-001.
@@ -70,14 +70,43 @@ Python 3.11 sabitlenmiştir ve `uv` kendi kopyasını indirir — sistem Python'
 `~/.config/jarvis/secrets.env` dosyasını doldur (mod 600 olmalı, JARVIS aksi
 halde başlamayı reddeder):
 
-| Anahtar | Nereden | Ne için |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | console.anthropic.com | Beyin |
-| `DEEPGRAM_API_KEY` | console.deepgram.com | Konuşma tanıma (yeni hesaba $200 kredi) |
-| `ELEVENLABS_API_KEY` | elevenlabs.io | Seslendirme |
+Varsayılan kurulumda **tek anahtar yeter** — konuşma tanıma ve seslendirme
+yerel çalışıyor:
 
-Ayrıca `config/jarvis.toml` içinde `[tts] voice_id` doldurulmalı — ElevenLabs'ten
-Türkçe konuşabilen bir ses seç.
+| Anahtar | Nereden | Ne zaman gerekli |
+|---|---|---|
+| `GEMINI_API_KEY` | aistudio.google.com/apikey | Her zaman (kart gerekmez) |
+| `ANTHROPIC_API_KEY` | console.anthropic.com | `[brain] provider = "anthropic"` ise |
+| `DEEPGRAM_API_KEY` | console.deepgram.com | `[stt] provider = "deepgram"` ise |
+| `ELEVENLABS_API_KEY` | elevenlabs.io | `[tts] provider = "elevenlabs"` ise |
+
+**Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
+
+```bash
+uv run python -m jarvis.tts.canora                          # kadın sesi (varsayılan)
+uv run python -m piper.download_voices tr_TR-dfki-medium \
+    --data-dir ~/.local/share/jarvis/piper
+```
+
+(Paketler adım 3'teki `--all-extras` ile zaten geldi; burada tekrar
+`uv sync --extra yerel` çalıştırma — `router` ve `gpu`'ı söker.)
+
+Whisper `small` modeli ilk çalıştırmada kendiliğinden iniyor (~480MB). Gerçek
+mikrofon kaydında ölçülen: STT 2.3 sn, TTS 0.15 sn. `base` daha hızlı ama
+gerçek mikrofonda saçmalıyor ("hava durumu" → "Avadurumu") — ayrıntı
+`docs/kararlar.md` K-018.
+
+ElevenLabs'e geçersen `config/jarvis.toml` içinde `[tts] voice_id` doldurulmalı.
+
+**Beyin sağlayıcısı seçilebilir.** `[brain] provider` üç değer alır:
+
+| provider | model / base_url | Notu |
+|---|---|---|
+| `"claude_code"` *(varsayılan)* | `claude-haiku-5-5`, zor işler `claude-opus-5-5` | Bilgisayardaki Claude Code girişi; API anahtarı gerekmez, abonelik limitinden düşer. Claude hata verirse `base_url` + `model` yedek olur (K-046). |
+| `"openai"` | `gemini-3.1-flash-lite` @ `generativelanguage.googleapis.com/v1beta/openai` | `/v1/chat/completions` konuşan her servis: Gemini, OpenRouter, DeepSeek, Groq, yerel Ollama. Sağlayıcı değiştirmek `base_url` + `model` yazmaktan ibaret. |
+| `"anthropic"` | `claude-opus-5` | `thinking`, prompt önbelleği ve sunucu taraflı web arama yalnızca burada. |
+
+Ölçülen gecikme ve model karşılaştırması: `docs/kararlar.md` K-017.
 
 ### 5. Kontrol et
 
@@ -93,37 +122,20 @@ Neyin eksik olduğunu tek ekranda gösterir ve her eksik için düzeltme komutun
 
 ### Arayüz
 
-Uygulama menüsünden **JARVIS**, ya da:
+Uygulama menüsünden **Arixsa** ya da terminalden `arixsa`. Solda ajanlar, terminaller ve
+kaynak denetimi, ortada terminal, sağda Arixsa. Kısayollar alt çubuktaki klavye simgesinde.
 
-```bash
-jarvis-gui          # pencereyi aç
-jarvis-gui --gizli  # tepsiye küçültülmüş başlat
-```
+Sağ panelde küre motorun durumunu gösterir: dinlerken **mikrofonun gerçek seviyesiyle**
+dalgalanır. Küreye basmak (ya da terminal dışında `Ctrl+Space`) uyandırma kelimesi olmadan
+dinletir. Mikrofon düğmesi "Hey Arixsa" dinlemesini duraklatır, güç düğmesi motoru kapatır.
 
-Amber enstrüman paneli, üç sekme:
+**Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, ses, model, yedek, günlük.
+Seçimler `~/.config/jarvis/ayarlar.json`da durur ve `config/jarvis.toml`'u ezer (K-053).
 
-| Sekme | İçerik |
-|---|---|
-| **KONUŞMA** | solda çekirdek + mikrofon izi + oturum sayaçları, ortada konuşma akışı, sağda son turun ölçümü |
-| **ARAÇLAR** | 19 aracın tamamı, risk seviyesi ve onay davranışıyla |
-| **SİSTEM** | anahtarlar, sistem araçları, etkin yapılandırma — `jarvis --check`'in penceredeki hâli |
+Ses motoru pencereden ayrı bir servistir. Pencere açılırken onu başlatır; pencereyi
+kapatınca **motor çalışmayı sürdürür**, "Hey Arixsa" yanıt verir.
 
-**Çekirdek** (soldaki yüz) süs değil, üç kanallı gösterge: göz açıklığı aşamayı,
-hâle yarıçapı **mikrofonun gerçek genliğini**, ağız çizgisi konuşmayı gösterir.
-Odanın öbür ucundan ne olup bittiği okunur.
-
-**AŞAMALAR** paneli turun 2000ms bütçesinin nereye gittiğini çubuklarla gösterir —
-uydurma istatistik değil, `TurnTimer`'ın gerçek ölçümü. Yavaşlığın stt'de mi
-beyinde mi olduğu tahmin edilmez, görülür.
-
-Kısayollar: `Ctrl+Space` bas-konuş · `Ctrl+1/2/3` sekme · `Ctrl+L` temizle ·
-`Ctrl+Q` çıkış.
-
-Pencereyi kapatmak JARVIS'i **kapatmaz**, tepsiye küçültür; tepsi simgesinin
-rengi durumu gösterir. Gerçekten çıkmak: tepsi menüsü → Çıkış, ya da `Ctrl+Q`.
-
-**Anahtar olmadan da açılır:** sesli mod kapalıysa uyarı şeridi çıkar, metin
-kutusu çalışmaya devam eder.
+**Anahtar olmadan da açılır:** sesli mod kapalıysa panel bunu yazar, yazı kutusu çalışır.
 
 ### Komut satırı
 
@@ -134,25 +146,29 @@ jarvis --check            # ön uçuş kontrolü
 jarvis --log-level DEBUG  # ayrıntılı log
 ```
 
-Arka planda sürekli çalışması için:
+Ses motoru servisi:
 
 ```bash
-cp scripts/jarvis.service ~/.config/systemd/user/
-systemctl --user enable --now jarvis
-journalctl --user -u jarvis -f
+systemctl --user enable arixsa      # girişte kendiliğinden başlasın
+systemctl --user stop arixsa        # kapat
+journalctl --user -u arixsa -f      # günlük
 ```
 
 ### Örnek komutlar
 
-> "Hey Jarvis" … *bip* … "saat kaç"
-> "Hey Jarvis, Firefox aç"
-> "Hey Jarvis, sesi biraz kıs"
-> "Hey Jarvis, sesi yüzde otuz beş yap"
-> "Hey Jarvis, müziği durdur"
-> "Hey Jarvis, bugün ayın kaçı"
-> "Hey Jarvis, on dakika sonra çayı hatırlat"
-> "Hey Jarvis, bugün hava nasıl"
-> "Hey Jarvis, kargo şifresini not al"
+"Hey Arixsa" ile uyanır. Cevaptan sonraki
+8 saniye içinde uyandırma kelimesi gerekmez — arka arkaya komut verebilirsin.
+
+> "Hey Arixsa" … *bip* … "saat kaç"
+> "Hey Arixsa, Firefox aç"
+> "Hey Arixsa, sesi biraz kıs"
+> "Hey Arixsa, sesi yüzde otuz beş yap"
+> "Hey Arixsa, müziği durdur"
+> "Hey Arixsa, bugün ayın kaçı"
+> "Hey Arixsa, on dakika sonra çayı hatırlat"
+> "Hey Arixsa, bugün hava nasıl"
+> "Hey Arixsa, kargo şifresini not al"
+> "Hey Arixsa, Spotify'da müziği başlat"
 
 Bu komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
 
@@ -199,6 +215,8 @@ açılışta bildirilir (12 saatten eskiler sessizce kapatılır).
 **Web araması** Claude'un sunucu taraflı aracını kullanır — ayrı bir API
 anahtarı gerekmez. Hava durumu, döviz, haber, güncel bilgi buradan gelir.
 Kapatmak için: `config/jarvis.toml` → `[web] arama_etkin = false`.
+Yalnızca `provider = "anthropic"` ile çalışır; `"openai"` sağlayıcılarında
+devre dışı kalır ve kurulumda uyarı loglanır.
 
 > ⚠️ Web arama sonuçları `<guvenilmeyen_icerik>` ile **sarmalanamıyor** (aramayı
 > Anthropic'in sunucusu yapıyor, sonuçlar bizim sürecimizden geçmiyor). Kötü
@@ -217,16 +235,21 @@ kodda bypass yolu olmayan bir kontrol aşılamaz.
 
 | Risk | Araçlar | Onay | Hızlı yol |
 |---|---|---|---|
-| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal | yok | ✓ |
-| orta | pencere kapat | kdialog | ✗ |
-| yüksek | dosya yaz, dosya sil, shell komutu | kdialog + tam parametre | ✗ |
+| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal,<br>ClickUp görevlerini ve Gmail'i oku | yok | ✓ |
+| orta | uygulama/pencere kapat | ekrandan ya da sesle ("evet" yeter) | ✗ |
+| yüksek | program kur, dosya yaz, dosya sil, shell komutu | ekrandan (tam parametre) ya da sesle "onaylıyorum" | ✗ |
+| orta | MCP araçları | yalnızca ekrandan | ✗ |
 
 Ek kurallar:
 
-- Beyaz listede olmayan uygulama/komut çalıştırılmaz (`config/allowlist.toml`).
+- Beyaz listede olmayan komut çalıştırılmaz (`config/allowlist.toml`). Uygulama açma başlat
+  menüsündekilerle sınırlıdır.
+- Sözlü onay modelden geçmez: mikrofon metnini kod okur, cümlede başka söz varsa saymaz.
+  Sesin kime ait olduğu ayırt edilmez.
+- Program yalnızca resmi depolardan (yönetici parolası ekranda sorulur) ve Flathub'dan kurulur.
 - `rm`, `dd`, `sudo`, `mkfs`… beyaz listeye eklense bile **kesinlikle** çalışmaz.
 - Onay 30 saniyede cevaplanmazsa **reddedilir** — sessizlik onay değildir.
-- `kdialog` yoksa riskli araçlar reddedilir, sessizce izin verilmez.
+- `kdialog` yoksa onay yalnızca sesle verilebilir; cevap gelmezse yine reddedilir.
 - Alt süreçler asla kabuk üzerinden çalıştırılmaz (`shell=True` yok); `;`, `|`,
   `$()`, `` ` `` içeren argümanlar reddedilir.
 - Dosya araçları yalnızca `[security] allowed_file_roots` altında çalışır —
@@ -258,16 +281,17 @@ config/     jarvis.toml (ayarlar), allowlist.toml (beyaz liste),
             intents.toml (hızlı yol kataloğu)
 src/jarvis/
   audio/    capture, wake (openWakeWord), vad (Silero), player
-  stt/      deepgram (WebSocket streaming)
-  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme)
-  brain/    agent (Claude tool_runner + web arama), prompts,
+  stt/      deepgram (WebSocket streaming), yerel (faster-whisper)
+  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), canora (kadın sesi)
+  brain/    agent (Claude tool_runner + web arama),
+            openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman
   tools/    registry (onay kapısı), desktop, files (yol doğrulama),
             shell (beyaz liste), notes (not + hatırlatıcı)
   security/ policy (risk), confirm (kdialog), sanitize (içerik sarmalama)
-  ui/       gui (giriş noktası), pencere, sayfalar (3 sekme),
-            cekirdek (canlı yüz/osiloskop), parcalar, tema, fonts/
-  olaylar.py    çekirdek → arayüz olay veriyolu (Qt'den bağımsız)
+  olaylar.py    çekirdek → arayüz olay veriyolu
+  servis.py     `jarvis --servis`: motoru yerel soketle pencereye bağlar
   reminders.py  hatırlatıcı deposu + arka plan bildirim döngüsü
+masaustu/   pencere (Rust): terminaller, kaynak denetimi, Arixsa paneli
 docs/       kararlar.md
 ```

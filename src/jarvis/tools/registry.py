@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,11 +38,25 @@ class AracKaydi:
 KAYIT: dict[str, AracKaydi] = {}
 
 
+@dataclass(frozen=True)
+class Plan:
+    """`planli` bir aracın onaya sunduğu iş (K-049).
+
+    `yap` onaydan sonra çalışır ve neyi değiştireceğini zaten bilir: kullanıcı
+    neye izin verdiyse o yapılır.
+    """
+
+    yap: Callable[[], Awaitable[str]]
+    ozet: str = ""   # onay penceresinde görünen açıklama
+    sozlu: str = ""  # sesle sorulan soru; boşsa onay yalnızca ekrandan verilir
+
+
 def jarvis_tool(
     *,
     risk: Risk = Risk.DUSUK,
     name: str | None = None,
     ornekler: list[str] | None = None,
+    planli: bool = False,
 ):
     """Bir async fonksiyonu JARVIS aracına dönüştürür.
 
@@ -50,6 +64,9 @@ def jarvis_tool(
         risk: DUSUK onaysız çalışır; ORTA/YUKSEK onay ister.
         name: Araç adı (varsayılan: fonksiyon adı).
         ornekler: Bu aracı tetikleyen Türkçe ifadeler — Faz 2 hızlı yolu için.
+        planli: Fonksiyon ONAYDAN ÖNCE çalışır, bu yüzden hiçbir şeyi değiştirmez;
+            yalnızca bakar. İş yapılamıyorsa nedenini metin olarak döner (boşuna
+            onay istenmez), yapılabiliyorsa `Plan` döner.
     """
 
     def dekorator(fn: Callable):
@@ -58,36 +75,12 @@ def jarvis_tool(
                 f"{fn.__name__} async olmalı — araçlar olay döngüsünü bloklayamaz"
             )
 
+        if planli and risk is Risk.DUSUK:
+            raise ValueError("Onay istemeyen araçta plan anlamsız")
+
         arac_adi = name or fn.__name__
 
-        @functools.wraps(fn)
-        async def kapili(**kwargs):
-            # 1) Yetkilendirme. Politika yoksa bu bir kurulum hatasıdır:
-            #    gürültülü logla ama turu düşürme — ve gövdeyi ÇALIŞTIRMA.
-            try:
-                karar = await politika_al().yetkilendir(arac_adi, risk, kwargs)
-            except RuntimeError:
-                log.error(
-                    "Güvenlik politikası kurulmamış — '%s' reddedildi. "
-                    "Bu bir kurulum hatası; Jarvis._kur() çağrılmamış olabilir.",
-                    arac_adi,
-                )
-                return "İşlem yapılmadı: güvenlik politikası kurulmamış."
-            except Exception:  # noqa: BLE001
-                log.exception("Yetkilendirme '%s' için başarısız", arac_adi)
-                return "İşlem yapılmadı: yetkilendirme başarısız."
-
-            if not karar.izin:
-                # Modele düz metin döner; model bunu kullanıcıya aktarır.
-                return f"İşlem yapılmadı: {karar.gerekce}."
-
-            # 2) Yalnızca yetki verildiyse gövde çalışır.
-            try:
-                return await fn(**kwargs)
-            except Exception as exc:  # noqa: BLE001
-                # Araç hatası tüm turu düşürmemeli — model toparlayabilsin.
-                log.exception("Araç '%s' hata verdi", arac_adi)
-                return f"Araç hatası ({arac_adi}): {exc}"
+        kapili = functools.wraps(fn)(_kapiyla_sar(arac_adi, risk, fn, planli=planli))
 
         tool = beta_async_tool(kapili, name=arac_adi)
 
@@ -102,6 +95,93 @@ def jarvis_tool(
         return tool
 
     return dekorator
+
+
+def _kapiyla_sar(
+    arac_adi: str, risk: Risk, fn: Callable, *, planli: bool = False
+) -> Callable:
+    """Fonksiyonu onay kapısıyla sarar. Hem yerel hem harici (MCP) araçlar
+    buradan geçer — kapının tek bir uygulaması olsun diye."""
+
+    async def kapili(**kwargs):
+        plan = Plan(yap=lambda: fn(**kwargs))
+        if planli:
+            try:
+                sonuc = await fn(**kwargs)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Araç '%s' hazırlanamadı", arac_adi)
+                return f"Araç hatası ({arac_adi}): {exc}"
+            if not isinstance(sonuc, Plan):
+                return sonuc
+            plan = sonuc
+
+        # 1) Yetkilendirme. Politika yoksa bu bir kurulum hatasıdır:
+        #    gürültülü logla ama turu düşürme — ve gövdeyi ÇALIŞTIRMA.
+        try:
+            karar = await politika_al().yetkilendir(
+                arac_adi, risk, kwargs, ozet=plan.ozet, sozlu=plan.sozlu
+            )
+        except RuntimeError:
+            log.error(
+                "Güvenlik politikası kurulmamış — '%s' reddedildi. "
+                "Bu bir kurulum hatası; Jarvis._kur() çağrılmamış olabilir.",
+                arac_adi,
+            )
+            return "İşlem yapılmadı: güvenlik politikası kurulmamış."
+        except Exception:  # noqa: BLE001
+            log.exception("Yetkilendirme '%s' için başarısız", arac_adi)
+            return "İşlem yapılmadı: yetkilendirme başarısız."
+
+        if not karar.izin:
+            # Modele düz metin döner; model bunu kullanıcıya aktarır.
+            return f"İşlem yapılmadı: {karar.gerekce}."
+
+        # 2) Yalnızca yetki verildiyse gövde çalışır.
+        try:
+            return await plan.yap()
+        except Exception as exc:  # noqa: BLE001
+            # Araç hatası tüm turu düşürmemeli — model toparlayabilsin.
+            log.exception("Araç '%s' hata verdi", arac_adi)
+            return f"Araç hatası ({arac_adi}): {exc}"
+
+    return kapili
+
+
+def harici_arac_kaydet(
+    *,
+    ad: str,
+    risk: Risk,
+    aciklama: str,
+    sema: dict[str, Any],
+    fn: Callable[..., Any],
+) -> Any:
+    """Şeması dışarıdan gelen bir aracı (ör. MCP) kaydeder.
+
+    `jarvis_tool`'dan farkı: şema fonksiyon imzasından değil, sunucudan gelir.
+    Onay kapısı aynıdır. `ornekler` boş kalır — harici araçlar hızlı yola
+    asla girmez, her zaman modelden geçer.
+    """
+    if ad in KAYIT:
+        raise ValueError(f"Araç adı çakışıyor: {ad}")
+    if not inspect.iscoroutinefunction(fn):
+        raise TypeError(f"{ad} async olmalı")
+
+    tool = beta_async_tool(
+        _kapiyla_sar(ad, risk, fn),
+        name=ad,
+        description=aciklama,
+        input_schema=sema,
+    )
+    KAYIT[ad] = AracKaydi(
+        ad=ad, risk=risk, aciklama=aciklama.split("\n")[0], tool=tool
+    )
+    log.debug("Harici araç kaydedildi: %s (risk=%s)", ad, risk.value)
+    return tool
+
+
+def kaydi_sil(ad: str) -> None:
+    """Kaydı kaldırır (bağlantısı kapanan harici araçlar için)."""
+    KAYIT.pop(ad, None)
 
 
 def araclari_al(*, adlar: list[str] | None = None) -> list[Any]:

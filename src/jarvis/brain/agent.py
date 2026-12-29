@@ -31,7 +31,7 @@ from anthropic import (
 )
 
 from ..config import Config
-from .prompts import SISTEM_PROMPT
+from .prompts import sistem_promptu
 
 log = logging.getLogger("jarvis.brain")
 
@@ -53,7 +53,23 @@ class Brain:
                 "ANTHROPIC_API_KEY boş — ~/.config/jarvis/secrets.env doldur"
             )
         self._cfg = cfg
-        self._client = AsyncAnthropic(api_key=cfg.secrets.anthropic_api_key)
+        istemci_ek: dict[str, Any] = {}
+        if cfg.brain.base_url:
+            istemci_ek["base_url"] = cfg.brain.base_url
+            log.info("Anthropic uç noktası: %s", cfg.brain.base_url)
+        if cfg.brain.cf_access:
+            cf = cfg.secrets.cf_access_basliklari()
+            if not cf:
+                raise ValueError(
+                    "[brain] cf_access = true ama servis token'ı yok — "
+                    "~/.config/jarvis/secrets.env içine CF_ACCESS_CLIENT_ID ve "
+                    "CF_ACCESS_CLIENT_SECRET yaz"
+                )
+            istemci_ek["default_headers"] = cf
+            log.info("Cloudflare Access başlıkları etkin (%s)", cfg.brain.base_url)
+        self._client = AsyncAnthropic(
+            api_key=cfg.secrets.anthropic_api_key, **istemci_ek
+        )
         self._gecmis: list[dict] = []
 
         # Sunucu taraflı araçlar Anthropic'te çalışır — bizim tarafımızda
@@ -68,9 +84,18 @@ class Brain:
                 }
             )
             log.info("Web arama etkin (%s)", cfg.web.arama_araci)
+        # Prompt yalnızca gerçekten verilen yeteneği anlatır (K-021).
+        self._sistem = sistem_promptu(
+            arama_var=cfg.web.arama_etkin,
+            model=cfg.brain.model,
+            arama_araci=any(getattr(t, "name", "") == "web_ara" for t in tools),
+        )
 
     async def aclose(self) -> None:
         await self._client.close()
+
+    async def onden_baglan(self) -> None:
+        """OpenAI uyumlu beyinle aynı arayüz; SDK bağlantıyı kendi yönetiyor."""
 
     def gecmisi_temizle(self) -> None:
         self._gecmis.clear()
@@ -82,7 +107,7 @@ class Brain:
         p: dict[str, Any] = {
             "model": self._cfg.brain.model,
             "max_tokens": self._cfg.brain.max_tokens,
-            "system": SISTEM_PROMPT,
+            "system": self._sistem,
             "messages": mesajlar,
             "tools": self._tools,
             # Adaptive thinking: KAPATILMAZ (K-004). Hız effort ile ayarlanır.
@@ -115,7 +140,9 @@ class Brain:
         self._gecmisi_kirp()
 
         mesajlar = list(self._gecmis)
-        cumleci = SentenceStreamer()
+        cumleci = SentenceStreamer(
+            ilk_cumleyi_erken=self._cfg.tts.speak_first_sentence_early
+        )
         tam_metin: list[str] = []
         yeniden = 0
 

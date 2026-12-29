@@ -18,6 +18,7 @@ import httpx
 
 from ..audio.player import StreamPlayer
 from ..config import TtsCfg
+from ..logging_setup import sozler
 
 log = logging.getLogger("jarvis.tts")
 
@@ -42,6 +43,7 @@ class ElevenLabsTTS:
                 "elevenlabs.io > Voices'tan Türkçe konuşabilen bir sesin ID'sini al."
             )
         self._cfg = cfg
+        self.sample_rate = cfg.sample_rate
         self._api_key = api_key
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
         if cfg.cache_enabled:
@@ -75,7 +77,7 @@ class ElevenLabsTTS:
 
         onbellek = self._onbellek_yolu(metin) if self._onbelleklenebilir(metin) else None
         if onbellek is not None and onbellek.is_file():
-            log.debug("TTS önbellekten: %r", metin[:40])
+            log.debug("TTS önbellekten: %r", sozler(metin[:40]))
             player.feed(onbellek.read_bytes())
             return
 
@@ -181,9 +183,11 @@ class SentenceStreamer:
     Bu, algılanan gecikmeyi tipik olarak yarıya indirir.
     """
 
-    def __init__(self, min_karakter: int = 12) -> None:
+    def __init__(self, min_karakter: int = 12, ilk_cumleyi_erken: bool = True) -> None:
         self._tampon = ""
         self._min = min_karakter
+        self._erken = ilk_cumleyi_erken
+        self._ilk_verildi = False
 
     def push(self, parca: str) -> list[str]:
         """Yeni metin parçası ekle, tamamlanmış cümleleri dön."""
@@ -195,12 +199,16 @@ class SentenceStreamer:
         hazir = cumleler[:-1]
         self._tampon = cumleler[-1]
         # Çok kısa ilk parçaları seslendirmek doğal durmuyor ("Tabii." gibi
-        # tek başına kalıyor) — biriktir.
+        # tek başına kalıyor) — biriktir. AMA turun İLK cümlesi istisna:
+        # "Tamam." tek başına 12 karakteri tutmadığı için bir sonraki cümleyi
+        # bekliyordu, yani en hızlı cevaplarda ilk ses en geç çıkıyordu.
         cikti, birikmis = [], ""
         for c in hazir:
             birikmis = f"{birikmis} {c}".strip()
-            if len(birikmis) >= self._min:
+            esik = 0 if (self._erken and not self._ilk_verildi) else self._min
+            if len(birikmis) >= esik:
                 cikti.append(birikmis)
+                self._ilk_verildi = True
                 birikmis = ""
         if birikmis:
             self._tampon = f"{birikmis} {self._tampon}".strip()

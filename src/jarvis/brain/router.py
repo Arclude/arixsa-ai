@@ -16,15 +16,58 @@ cevapların seslendirilmesi ikinci kullanımdan itibaren ücretsizdir.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from ..config import Config
+from ..logging_setup import sozler
 from ..security.policy import Risk
 from ..tools.registry import KAYIT
 from .intents import Eslesme, NiyetEslestirici, negatif_ifadeleri_yukle, niyetleri_yukle
 
 log = logging.getLogger("jarvis.brain.router")
+
+# Preroll yüzünden uyandırma sözü komuta karışıyor: "Arixsa, müziği durdur".
+# Yalnızca günlükte GÖRÜLEN yazımlar; serbest benzerlik gerçek bir sözcüğü
+# yutabilir. "Ericksan" gerçek bir ad olabildiği için "hey" ister. Kesme işareti
+# gelirse ad cümlenin öğesidir ("Arixsa'yı anlat") ve dokunulmaz.
+_CAGRI = re.compile(
+    r"^(?:(?:(?:hey|hei)[\s,]+)?(?:arixsa|arixa)|(?:hey|hei)[\s,]+ericksan)"
+    r"(?![\w'’])[\s,.!?…]*",
+    re.IGNORECASE,
+)
+
+
+def cagriyi_ayikla(metin: str) -> str:
+    """Baştaki "Hey Arixsa" çağrılarını atar; geriye komut kalır (boş olabilir)."""
+    metin = metin.strip()
+    while m := _CAGRI.match(metin):
+        metin = metin[m.end():]
+    return metin
+
+
+def yalniz_cagri(metin: str, *, uyandi: bool = False) -> bool:
+    """Yalnızca "Hey Arixsa" mı denmiş? Komut henüz söylenmemiş demektir.
+
+    `uyandi`: uyandırma modeli bu sesi az önce tanıdı. O zaman adın bozuk
+    yazılmış hâli ("Hej, ariksan") de çağrı sayılır; başka yerde sayılmaz.
+    """
+    if not metin.strip():
+        return False
+    if not cagriyi_ayikla(metin):
+        return True
+    sozler = re.findall(r"\w+", metin.replace("I", "ı").replace("İ", "i").lower())
+    if not uyandi or len(sozler) > 2:
+        return False
+    soz = "".join(sozler)
+    return any(SequenceMatcher(None, soz, ad).ratio() >= 0.7 for ad in ("heyarixsa", "arixsa"))
+
+
+def yarim_mi(metin: str) -> bool:
+    """Whisper cümlenin sürdüğünü noktalamayla gösteriyor: "Benim sistemim..."."""
+    return metin.rstrip().endswith(("...", "…", ","))
 
 
 @dataclass(frozen=True)
@@ -100,10 +143,19 @@ class Router:
             self._sayac["claude"] += 1
             return Yonlendirme(hizli_yol=False)
 
-        eslesme = self._eslestirici.esle(metin)
+        komut = cagriyi_ayikla(metin)
+        if not komut and metin.strip():
+            # Yalnızca adı söylendi: modele sormaya gerek yok, devam penceresi
+            # zaten komutu bekleyecek.
+            self._sayac["hızlı"] += 1
+            return Yonlendirme(hizli_yol=True, cevap="Efendim?", niyet="çağrı",
+                               skor=1.0, yontem="ad")
+
+        # Model metnin tamamını görür; ayıklama yalnızca hızlı yol için.
+        eslesme = self._eslestirici.esle(komut)
         if eslesme is None:
             self._sayac["claude"] += 1
-            log.info("Hızlı yol eşleşmedi → Claude: %r", metin)
+            log.info("Hızlı yol eşleşmedi → Claude: %r", sozler(metin))
             return Yonlendirme(hizli_yol=False)
 
         cevap = await self._aracı_calistir(eslesme)
@@ -114,7 +166,7 @@ class Router:
         self._sayac["hızlı"] += 1
         log.info(
             "Hızlı yol: %s (%s, %.3f) → %r",
-            eslesme.niyet.ad, eslesme.yontem, eslesme.skor, cevap,
+            eslesme.niyet.ad, eslesme.yontem, eslesme.skor, sozler(cevap),
         )
         return Yonlendirme(
             hizli_yol=True,
@@ -153,7 +205,7 @@ class Router:
 
         # Araç "yapamadım" dediyse Claude daha iyi bir cevap üretebilir.
         if metin.startswith(("İşlem yapılmadı", "Araç hatası")):
-            log.info("Hızlı yol aracı iş göremedi → Claude devralıyor: %s", metin)
+            log.info("Hızlı yol aracı iş göremedi → Claude devralıyor: %s", sozler(metin))
             return None
 
         return metin
