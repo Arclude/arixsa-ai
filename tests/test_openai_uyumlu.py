@@ -22,10 +22,12 @@ Ağ yok: httpx.MockTransport ile sahte SSE akışı beslenir.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import httpx
 import pytest
 
+from jarvis.brain import prompts
 from jarvis.brain.agent import BrainError
 from jarvis.brain.openai_uyumlu import OpenAIUyumluBrain, _sema_sadelestir
 from jarvis.config import BrainCfg, Config, Secrets
@@ -350,3 +352,21 @@ async def test_onden_baglanma_modeli_cagirmaz_ve_hatayi_yutar() -> None:
     await beyin.onden_baglan()
     await beyin.aclose()
     assert istekler == [("HEAD", "/v1/")]
+
+
+async def test_her_istekte_gunun_tarihi_gider(monkeypatch):
+    """Yedek model tarihi bilmiyordu; motor gece yarısını geçince de eskimemeli (K-056)."""
+    istekler: list[dict] = []
+
+    def handler(istek: httpx.Request) -> httpx.Response:
+        istekler.append(json.loads(istek.content))
+        return httpx.Response(200, content=_sse(_delta(content="Tamam.")))
+
+    beyin = _beyin(handler)
+    for gun in (29, 30):
+        an = prompts.su_an(datetime(2026, 12, gun, 4, 44))
+        monkeypatch.setattr("jarvis.brain.openai_uyumlu.su_an", lambda an=an: an)
+        await beyin.respond("bugün ne var")
+    sistem = [i["messages"][0]["content"] for i in istekler]
+    assert sistem[0].endswith("Şu an: 29.12.2026 Salı, saat 04:44.")
+    assert sistem[1].endswith("Şu an: 30.12.2026 Çarşamba, saat 04:44.")

@@ -1321,3 +1321,17 @@ Yapay ses, iki hız, gürültülü ve gürültüsüz:
 | iki "task" cümlesi | 30/32 | 34/48 ("Sesi kıs" bozuldu) |
 
 Altı gürültü kaydının hiçbirinden metin uydurulmadı.
+
+## K-056 — Dış kaynaktaki günler tarihiyle söylenir
+
+29 Aralık'ta Arixsa bir son başvuru için "bugün, otuz bir Aralık'ta" dedi. Claude Code günün tarihini
+modele veriyor; Haiku aradaki farkı yanlış hesaplıyor. Aynı soru gerçek aramayla:
+
+| Yönerge | "bugün/yarın" yanlış |
+|---|---|
+| önceki | 1/6 |
+| soruya tarih + "o tarihe göre karşılaştır" | 3/6 |
+| "günü tarihiyle söyle, bugün/yarın deme" (seçilen) | 0/8 |
+| aynısı + dün/bugün/yarın tarihleri | 0/8 |
+
+Yedek model (OpenAI uyumlu) ise tarihi hiç almıyordu; artık her istekte sistem mesajının sonuna eklenir.

@@ -36,7 +36,7 @@ from ..logging_setup import sozler
 # BrainError tek yerde tanımlı kalmalı: app.py tek bir except ile iki arka ucu
 # da yakalıyor, ayrı sınıflar sessizce yakalanmayan hataya dönüşür.
 from .agent import BrainError
-from .prompts import sistem_promptu
+from .prompts import sistem_promptu, su_an
 
 log = logging.getLogger("jarvis.brain")
 
@@ -180,7 +180,10 @@ class OpenAIUyumluBrain:
     def _govde(self, mesajlar: list[dict]) -> dict:
         govde: dict[str, Any] = {
             "model": self._cfg.brain.model,
-            "messages": [{"role": "system", "content": self._sistem}, *mesajlar],
+            "messages": [
+                {"role": "system", "content": f"{self._sistem}\n{su_an()}"},
+                *mesajlar,
+            ],
             "max_tokens": self._cfg.brain.max_tokens,
             "stream": True,
         }
