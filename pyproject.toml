@@ -1,6 +1,6 @@
 [project]
 name = "jarvis"
-version = "0.1.2"
+version = "0.2.0"
 description = "Türkçe sesli AI masaüstü asistanı (KDE Plasma / Wayland)"
 readme = "README.md"
 license = "GPL-3.0-only"
