@@ -245,6 +245,27 @@ Tavily with `"openai"`. To turn off Claude's search, set `[web] arama_etkin = fa
 
 ---
 
+## Browser
+
+Arixsa can open web pages, read them, click and type in Chrome, Chromium, Brave, Edge or Vivaldi.
+Opening pages works right away. For the rest, load the extension once by hand:
+
+1. Open your browser's extensions page (for example `chrome://extensions`) and turn on
+   **Developer mode**.
+2. Click **Load unpacked** and choose `~/.local/share/jarvis/tarayici/eklenti`. In the file dialog,
+   `Ctrl+H` shows hidden folders.
+
+If you installed the browser later, run the Arixsa installer again. Snap and Flatpak browsers aren't
+supported, and neither is Firefox.
+
+- Arixsa sees only the tabs it opened, grouped under **Arixsa**. It can't list or read your own tabs,
+  but its tabs use your browser profile, so you are signed in to the same sites.
+- Pressing buttons, typing, links such as "buy" or "delete", and addresses made up by the model ask for
+  confirmation first. Site home pages, searches on well-known sites and ordinary links don't.
+- It never types into password or card fields.
+
+---
+
 ## Security model
 
 Every tool has a risk level, and confirmation is enforced **in code**, not in the system prompt.
@@ -254,7 +275,7 @@ overridden by prompt injection. A check in code can't be talked out of.
 | Risk | Tools | Confirmation | Fast path |
 |---|---|---|---|
 | low | time, open an app, volume, media, brightness, list windows, read/search/list files, notes, reminders, weather, web search, read ClickUp and Gmail | none | allowed |
-| medium | close an app or window | on screen or by voice ("evet") | never |
+| medium | close an app or window, click and type in the browser | on screen or by voice ("evet") | never |
 | high | install a program, write or delete a file, run a shell command | on screen with the full parameters, or by voice ("onaylıyorum") | never |
 | medium | MCP tools | on screen only | never |
 
@@ -296,7 +317,8 @@ src/jarvis/   voice engine (Python)
   stt/        speech recognition: faster-whisper, Deepgram
   tts/        voices: Enpe, Canora, Piper, ElevenLabs
   brain/      language model providers, fast path, Turkish numbers and times
-  tools/      desktop, files, shell, notes, web, packages, ClickUp and Gmail
+  tools/      desktop, files, shell, notes, web, browser, packages, ClickUp and Gmail
+  tarayici/   browser extension and its connection
   security/   risk policy, confirmation, wrapping of untrusted content
 masaustu/     window (Rust, iced)
 scripts/      install, packaging, system setup

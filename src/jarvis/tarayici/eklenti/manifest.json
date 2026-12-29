@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Arixsa",
+  "version": "0.1.0",
+  "description": "Arixsa'nın kendi açtığı sekmeleri okumasını ve kullanmasını sağlar.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr0k2OP3gsEJiGytMIq8v2tHp1smy18GFvHSCHAGnedcSyhMRCdJZ8BVMTuW/1yB0HWL72u+vbGQjqw9X6VKXTVNvK6Xh+Ba3lAxST+uPA5td87Oi/1VpkicRHGyAyuFTY1HdqlVIck5STDyGFI1hzlmuWkEwL9U05WCIe14hpuAJAVPUg2K4QprGs2Fm4OQrPDBqt778x4O0lZUHFzri50alBC+AZJfUcgUsp6ZTOCZ2zJLFuSpMGty5Z6G6R3qRUEyEHt1b1MXYPAPlV7kyF/ypVWzmwLRm7rmXUTWRSeCHzbz4riStR7Fc2WGbylFz/kmuL8U3DqOhi35/xGaUSQIDAQAB",
+  "minimum_chrome_version": "116",
+  "background": { "service_worker": "servis.js" },
+  "permissions": ["nativeMessaging", "storage", "tabs", "tabGroups", "scripting", "debugger", "alarms"],
+  "host_permissions": ["http://*/*", "https://*/*"]
+}

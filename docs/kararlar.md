@@ -1420,3 +1420,27 @@ kaldırılır. sudo ve PipeWire'ı yeniden başlatmak gerekmez, varsayılan ciha
 | −6 / −12 / −20 dB | kendini keser | kesmez, kullanıcıyı ~0,3 sn'de duyar |
 
 Gerçek hoparlör ve odayla ölçülmedi.
+
+## K-063 — Tarayıcı denetimi
+
+Arterm CLI'nin `arterm-browser-bridge` eklentisinden uyarlandı (MIT, `LICENSES/`). Kullanıcının gerçek
+tarayıcısı, açık oturumlarıyla kullanılır.
+
+    ses motoru ⇄ Unix soketi ⇄ konak.py ⇄ eklenti
+
+- Arterm'deki Rust programı ve WebSocket portu alınmadı: `konak.py` bağımlılıksız bir aktarıcı, soket
+  yalnızca kullanıcıya açık. Eklentinin kimliği ayrı, ikisi yan yana durabilir.
+- `evaluate`, dosya yükleme ve ekran görüntüsü alınmadı: ses için gerekmiyor, sayfadaki metin modeli
+  kandırırsa zararı büyütür.
+- **Ne onaysız:** yalın site adresi, okunan sayfadaki sıradan bağlantı, bilinen sitede arama. Modelin
+  kurduğu başka adres onay ister, çünkü adrese (alt alan adına bile) kullanıcının verisi yazılıp
+  dışarı gönderilebilir. Google Formlar gibi yerler yüzünden "güvenilir site" listesi de yok.
+- Bağlantıya tıklanmaz, adresine gidilir; sitenin tıklamaya bağladığı kod çalışmaz. Düğme, riskli
+  sözcük içeren bağlantı ve yerel ağ adresi onaylıdır. Yazma hep onaylıdır, parola ve kart alanına
+  yazılmaz.
+- Onay beklerken sayfa ya da düğme değişirse, düğmenin üstü örtülüyse tıklanmaz.
+- `Plan.onaysiz` kararını aracın kodu verir. Bu araçlar yine ORTA riskli: hızlı yola giremez.
+- Sayfa yalıtılmış dünyada okunur; hata ayıklayıcı yalnızca tıklarken ve yazarken bağlanır.
+- `chrome.tabs.goBack` kullanıcının dokunmadığı sayfaları atlıyor; geri dönmek için `history.back()`.
+- Sınırlar: iframe ve gölge DOM içi okunmaz (bazı çerez pencereleri), açılır listeden seçim yok.
+- Deneme: `scripts/tarayici_dene.sh`, Docker'da gerçek Chromium. CI'da da çalışır.

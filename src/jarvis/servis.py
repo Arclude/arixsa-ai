@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import Config
 from .olaylar import Asama, Cevap, Olay, OlayVeriyolu
+from .tarayici import KOPRU
 
 if TYPE_CHECKING:
     from .app import Jarvis
@@ -242,6 +243,10 @@ async def calistir(cfg: Config) -> int:
     dongu = asyncio.get_running_loop()
     for s in (signal.SIGINT, signal.SIGTERM):
         dongu.add_signal_handler(s, jarvis.durdur)
+    try:
+        await KOPRU.baslat()
+    except OSError as exc:
+        log.warning("Tarayıcı köprüsü açılamadı: %s", exc)
     motor = asyncio.create_task(jarvis.gui_calistir())
     dur = asyncio.create_task(jarvis.durmasini_bekle())
     try:
@@ -254,6 +259,7 @@ async def calistir(cfg: Config) -> int:
             with contextlib.suppress(asyncio.CancelledError):
                 await g
     finally:
+        await KOPRU.kapat()
         await servis.kapat()
     # İstenmeden bittiyse systemd yeniden başlatsın.
     return 0 if istendi else 1
