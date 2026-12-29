@@ -1304,3 +1304,20 @@ Pencerenin işlemci yükü (tek çekirdeğin yüzdesi; sanal oturum, 60 Hz, takl
 | konuşuyor, arkada | 5,5 | 3,0 |
 | motor kapalı, arkada | 3,0 | 0,4 |
 | motor kapalı, odakta | 3,0 | 0,3 |
+
+## K-055 — "Task" doğru duyuluyor
+
+Canlı denemede "tasklara" → "taslara", "taslıklara" oldu; Claude bunu "taslak" sanıp iki kez yanlış arama
+yaptı. Whisper'ın örnek cümlesine "ClickUp'taki tasklara bak." eklendi, sistem yönergesine de bu yanlış
+yazımların "görev" demek olduğu yazıldı.
+
+Yapay ses, iki hız, gürültülü ve gürültüsüz:
+
+| Örnek cümle | "task" cümleleri | öteki komutlar |
+|---|---|---|
+| önceki | 18/32 | 35/48 |
+| sona yalnızca "ClickUp, task" adları | 24/32 | 35/48 |
+| "ClickUp'taki tasklara bak." (seçilen) | 29/32 | 34/48 |
+| iki "task" cümlesi | 30/32 | 34/48 ("Sesi kıs" bozuldu) |
+
+Altı gürültü kaydının hiçbirinden metin uydurulmadı.
