@@ -1395,3 +1395,11 @@ seçildi: Apache-2.0, metni harflerden okur, espeak kullanmaz.
 - CI: sızıntı taraması, testler, paket ve paketin temiz Ubuntu'da kurulması. `v*` etiketi aynı
   adımlardan geçip **taslak** sürüm açar; yayımlama elle.
 - Derleyenin ev dizini programa gömülmez; gömülürse `paketle.sh` durur.
+
+## K-061 — Yankı bastırma yoksa söz kesme kapalı
+
+`barge_in` açık geliyor ama yankı bastırma düğümleri yalnızca `setup-echo-cancel.sh` çalıştırılan
+makinede var. Düğüm yoksa PulseAudio hata vermeden varsayılan mikrofonu açıyor (denendi), Arixsa da
+kendi sesini duyup sözünü kesebiliyor. Artık her cevapta düğümlere bakılır (`audio/yanki.py`); biri
+eksikse mikrofon cevap boyunca kapalı kalır ve günlüğe bir kez yazılır. Kulaklıkla yankı bastırmasız
+kullanmak için `[audio] pulse_source` ve `pulse_sink` boş bırakılır.

@@ -303,11 +303,12 @@ def _cf_access_kontrolu(cfg: Config) -> Sonuc:
 def _barge_in_kontrolu(cfg) -> Sonuc | None:
     """Barge-in açıksa yankı bastırma düğümleri gerçekten var mı?
 
-    Yoksa JARVIS kendi sesini duyup her cevabın ortasında kendini keser —
-    ve sebebi hiçbir yerde yazmaz.
+    Yoksa ARIXSA cevap verirken dinlemez (audio/yanki.py); sebebi burada yazar.
     """
     if not cfg.vad.barge_in:
         return None
+
+    from .audio.yanki import eksik_dugum
 
     hedef = cfg.audio.pulse_source
     if not hedef:
@@ -315,20 +316,12 @@ def _barge_in_kontrolu(cfg) -> Sonuc | None:
             "uyarı", "Barge-in", "açık ama yankısız mikrofon seçilmemiş",
             "config/jarvis.toml → [audio] pulse_source (docs/ses-yankisi.md)",
         )
-    try:
-        cikti = subprocess.run(
-            ["pactl", "list", "sources", "short"],
-            capture_output=True, text=True, timeout=5, check=False,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return Sonuc("uyarı", "Barge-in", "pactl çalıştırılamadı — düğüm doğrulanamadı")
-
-    if hedef in cikti:
-        return Sonuc("ok", "Barge-in", f"açık · {hedef} ({cfg.vad.barge_in_cerceve} çerçeve)")
-    return Sonuc(
-        "hata", "Barge-in", f"'{hedef}' düğümü yok — ARIXSA kendini kesecek",
-        "./scripts/setup-echo-cancel.sh   (sonra docs/ses-yankisi.md)",
-    )
+    if eksik := eksik_dugum(cfg.audio):
+        return Sonuc(
+            "uyarı", "Barge-in", f"kapalı — yankı bastırma yok ('{eksik}')",
+            "https://github.com/Arclude/arixsa-ai/blob/main/docs/ses-yankisi.md",
+        )
+    return Sonuc("ok", "Barge-in", f"açık · {hedef} ({cfg.vad.barge_in_cerceve} çerçeve)")
 
 
 def _gpu_kontrolu(cfg) -> Sonuc:
