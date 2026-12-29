@@ -31,6 +31,8 @@ log = logging.getLogger("jarvis.tts")
 
 
 class PiperTTS:
+    sample_rate = 22050
+
     def __init__(self, cfg: TtsCfg) -> None:
         yol = cfg.piper_model_yolu
         if not yol.is_file():
@@ -56,12 +58,12 @@ class PiperTTS:
 
             log.info("Piper sesi yükleniyor: %s", self._yol.name)
             self._ses = PiperVoice.load(str(self._yol))
-            if self._ses.config.sample_rate != self._cfg.sample_rate:
+            if self._ses.config.sample_rate != self.sample_rate:
                 # Sessiz kalırsa ses tiz/pes çalar ve sebebi anlaşılmaz.
                 log.warning(
                     "Piper sesi %d Hz ama oynatıcı %d Hz — ses bozuk çalacak",
                     self._ses.config.sample_rate,
-                    self._cfg.sample_rate,
+                    self.sample_rate,
                 )
         return self._ses
 

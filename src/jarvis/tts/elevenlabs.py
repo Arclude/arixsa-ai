@@ -43,6 +43,7 @@ class ElevenLabsTTS:
                 "elevenlabs.io > Voices'tan Türkçe konuşabilen bir sesin ID'sini al."
             )
         self._cfg = cfg
+        self.sample_rate = cfg.sample_rate
         self._api_key = api_key
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
         if cfg.cache_enabled:

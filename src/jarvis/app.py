@@ -305,9 +305,31 @@ class Jarvis:
 
     def ayar_degistir(self, ad: Any, deger: Any) -> None:
         """Penceredeki seçim. Yeniden başlatmadan geçerli olur; geçersizse ValueError."""
-        if ayarlar.degistir(self._cfg, ad, deger).beyin and self._brain is not None:
+        ayar = ayarlar.degistir(self._cfg, ad, deger)
+        if ayar.beyin and self._brain is not None:
             self._beyin_eski = True
             self._arka_plan_baslat(self._beyni_yenile())
+        if ayar.ses and self._tts is not None:
+            self._arka_plan_baslat(self._sesi_yenile())
+
+    def _ses_hizi(self) -> int:
+        """Çalan sesin hızı seslendiricinindir: ayar, süren tur bitmeden değişmiş olabilir."""
+        return getattr(self._tts, "sample_rate", self._cfg.tts.sample_rate)
+
+    async def _sesi_yenile(self) -> None:
+        """Seslendiriciyi yeni ayarla kurar. Süren tur eski sesle biter."""
+        async with self._tur_kilidi:
+            if self._dur.is_set():
+                return
+            try:
+                yeni = tts_olustur(self._cfg)
+            except ValueError as exc:
+                log.error("Ses değiştirilemedi: %s", exc)
+                self._olaylar.yayinla(Olay.HATA, metin=f"Ses değiştirilemedi: {exc}")
+                return
+            eski, self._tts = self._tts, yeni
+        await eski.aclose()
+        await self._tts_onbellegi_isit()
 
     async def _beyni_yenile(self) -> None:
         """Beyni yeni ayarlarla kurar, sohbeti taşır. Süren tur eskisiyle biter."""
@@ -363,7 +385,7 @@ class Jarvis:
             konus: Konusucu | None = None
             if self._tts is not None:
                 player = StreamPlayer(
-                    self._cfg.tts.sample_rate, self._cfg.audio.output_device
+                    self._ses_hizi(), self._cfg.audio.output_device
                 )
                 player.start()
                 seslendirme = self._konusucu_yap(player)
@@ -702,7 +724,12 @@ class Jarvis:
         if self._tts is None or not self._cfg.tts.cache_enabled:
             return
 
+        if hasattr(self._tts, "isit"):
+            with stage("tts-ısıtma"):
+                await self._tts.isit()
         sik_cevaplar = [
+            # Mail, ClickUp ve web'e bakarken ilk söz hep budur (prompts.py).
+            "Bakıyorum.", "Efendim?",
             "Tamam.", "Hallettim.", "Açıldı.", "Duraklatıldı.", "Devam ediyor.",
             "Ses kapatıldı.", "Sonraki parçaya geçildi.", "Önceki parçaya dönüldü.",
             "Pencere kapatıldı.", "Şu anda çalan bir şey yok.",
@@ -782,7 +809,7 @@ class Jarvis:
         # dinleyici tam o anda silahlanıyor (bkz. _kesme_bekle).
         mic.pause()
 
-        player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
+        player = StreamPlayer(self._ses_hizi(), self._cfg.audio.output_device)
         player.start()
         kesildi = asyncio.Event()
         kesme_gorevi: asyncio.Task | None = None
@@ -995,7 +1022,7 @@ class Jarvis:
 
     async def _seslendir(self, metin: str) -> None:
         assert self._tts is not None
-        player = StreamPlayer(self._cfg.tts.sample_rate, self._cfg.audio.output_device)
+        player = StreamPlayer(self._ses_hizi(), self._cfg.audio.output_device)
         player.start()
         try:
             await self._tts.speak(metin, player)

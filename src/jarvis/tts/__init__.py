@@ -21,6 +21,11 @@ def tts_olustur(cfg: Config) -> Any:
 
         return PiperTTS(cfg.tts)
 
+    if cfg.tts.provider == "canora":
+        from .canora import CanoraTTS
+
+        return CanoraTTS(cfg.tts)
+
     from .elevenlabs import ElevenLabsTTS
 
     return ElevenLabsTTS(cfg.tts, cfg.secrets.elevenlabs_api_key)

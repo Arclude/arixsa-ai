@@ -345,7 +345,9 @@ async def test_uyandirma_kelimesi_uctan_uca_tetikler():
     from jarvis.config import load_config
     from jarvis.tts import tts_olustur
 
-    cfg = load_config()
+    # Uyandırma modeli Piper sesleriyle eğitildi; seçili ses ne olursa olsun onunla dene.
+    cfg = load_config().model_copy(deep=True)
+    cfg.tts.provider = "piper"
     tts = tts_olustur(cfg)
     try:
         pcm = await tts.synthesize("Hey Arixsa.")

@@ -1335,3 +1335,23 @@ modele veriyor; Haiku aradaki farkı yanlış hesaplıyor. Aynı soru gerçek ar
 | aynısı + dün/bugün/yarın tarihleri | 0/8 |
 
 Yedek model (OpenAI uyumlu) ise tarihi hiç almıyordu; artık her istekte sistem mesajının sonuna eklenir.
+
+## K-057 — Kadın sesi: Canora `elif`, işlemcide
+
+Piper'da Türkçe kadın sesi yok; erkek sesini dönüştürmek işe yaramadı. Adaylar dinlenip
+[Canora Turkish](https://huggingface.co/empiriolabsai/canora-turkish) `elif` seçildi: Apache-2.0,
+gerçek bir kişinin sesi değil. Yapımcı eğitim verisinin kaynağını yazmıyor.
+
+| Çalışma biçimi | "Bakıyorum." | ortalama cümle | |
+|---|---|---|---|
+| Piper dfki | – | 0,13 sn | |
+| işlemci, int8 (115 MB) | 1,8 sn | 4,9 sn | bu işlemcide kullanılamaz |
+| **işlemci, fp16 (164 MB), 4 iş parçacığı** | 0,4 sn | 1,1 sn | seçilen; 6 iş parçacığı daha yavaş |
+| kart, tam | 0,09 sn | 0,16 sn | +950 MB kart belleği, ~1,2 GB disk |
+
+- Netlik: Whisper on cümlenin %99,6'sını doğru duydu.
+- Sabit cevaplar ve "Bakıyorum." açılışta diske yazılır, gecikmesiz çalar. Öteki cevaplar diske
+  yazılmaz: mail ve görev içeriği taşıyabilirler.
+- Yabancı adlar okunuşuyla verilir (`canora.py`, `_OKUNUS`); yoksa "Firefox" anlaşılmıyor.
+- `espeak-ng` programı gerekmez, Piper paketindeki motor kullanılır. Bu yüzden `piper-tts` hâlâ gerekli.
+- Ses ayarlar penceresinden değişir; süren tur eski sesle biter.

@@ -71,8 +71,9 @@ yerel_ipucu = "Hey Arixsa, Spotify'ı aç. Firefox'u kapat, sesi kıs. ClickUp't
 keyterms = ["Arixsa", "Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
 
 [tts]
-# "elevenlabs" = bulut (API anahtarı). "piper" = yerel, çevrimdışı.
-provider = "piper"
+# "elevenlabs" = bulut (API anahtarı). "piper" = yerel, erkek sesi, en hızlısı.
+# "canora" = yerel, kadın sesi "elif"; ortalama cümle ~1,1 sn sürer (K-057).
+provider = "canora"
 model = "eleven_flash_v2_5"      # ~75ms, Türkçe destekli
 voice_id = ""                    # ZORUNLU: elevenlabs.io'dan Türkçe bir ses seç
 output_format = "pcm_16000"      # PCM = mp3 çözücü gerekmez

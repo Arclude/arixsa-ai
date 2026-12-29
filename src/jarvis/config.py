@@ -169,7 +169,8 @@ class SttCfg(BaseModel):
 
 class TtsCfg(BaseModel):
     # "elevenlabs" = bulut, API anahtarı gerekir.
-    # "piper"      = yerel, çevrimdışı, ücretsiz.
+    # "piper"      = yerel, çevrimdışı, erkek sesi; en hızlısı.
+    # "canora"     = yerel, çevrimdışı, kadın sesi (K-057).
     provider: str = "elevenlabs"
     model: str = "eleven_flash_v2_5"
     voice_id: str = ""
@@ -179,11 +180,13 @@ class TtsCfg(BaseModel):
     # --- yalnızca provider="piper" ---
     piper_voice: str = "tr_TR-dfki-medium"
     piper_data_dir: str = "~/.local/share/jarvis/piper"
+    # --- yalnızca provider="canora" ---
+    canora_data_dir: str = "~/.local/share/jarvis/canora"
 
     @field_validator("provider")
     @classmethod
     def _provider(cls, v: str) -> str:
-        allowed = {"elevenlabs", "piper"}
+        allowed = {"elevenlabs", "piper", "canora"}
         if v not in allowed:
             raise ValueError(f"[tts] provider {sorted(allowed)} içinden biri olmalı")
         return v
@@ -191,6 +194,10 @@ class TtsCfg(BaseModel):
     @property
     def piper_model_yolu(self) -> Path:
         return _expand(self.piper_data_dir) / f"{self.piper_voice}.onnx"
+
+    @property
+    def canora_yolu(self) -> Path:
+        return _expand(self.canora_data_dir)
 
     @property
     def sample_rate(self) -> int:
@@ -201,6 +208,8 @@ class TtsCfg(BaseModel):
         """
         if self.provider == "piper":
             return 22050
+        if self.provider == "canora":
+            return 24000
         if self.output_format.startswith("pcm_"):
             return int(self.output_format.removeprefix("pcm_"))
         return 44100

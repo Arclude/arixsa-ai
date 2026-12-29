@@ -83,6 +83,7 @@ yerel çalışıyor:
 **Yerel ses** (varsayılan) için anahtar yok, sadece modeller:
 
 ```bash
+uv run python -m jarvis.tts.canora                          # kadın sesi (varsayılan)
 uv run python -m piper.download_voices tr_TR-dfki-medium \
     --data-dir ~/.local/share/jarvis/piper
 ```
@@ -128,7 +129,7 @@ Sağ panelde küre motorun durumunu gösterir: dinlerken **mikrofonun gerçek se
 dalgalanır. Küreye basmak (ya da terminal dışında `Ctrl+Space`) uyandırma kelimesi olmadan
 dinletir. Mikrofon düğmesi "Hey Arixsa" dinlemesini duraklatır, güç düğmesi motoru kapatır.
 
-**Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, model, yedek, günlük.
+**Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, ses, model, yedek, günlük.
 Seçimler `~/.config/jarvis/ayarlar.json`da durur ve `config/jarvis.toml`'u ezer (K-053).
 
 Ses motoru pencereden ayrı bir servistir. Pencere açılırken onu başlatır; pencereyi
@@ -281,7 +282,7 @@ config/     jarvis.toml (ayarlar), allowlist.toml (beyaz liste),
 src/jarvis/
   audio/    capture, wake (openWakeWord), vad (Silero), player
   stt/      deepgram (WebSocket streaming), yerel (faster-whisper)
-  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper)
+  tts/      elevenlabs (+ ses önbelleği, Türkçe cümle bölme), yerel (Piper), canora (kadın sesi)
   brain/    agent (Claude tool_runner + web arama),
             openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman

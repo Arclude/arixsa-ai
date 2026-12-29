@@ -32,6 +32,8 @@ class Ayar:
     secenekler: tuple[tuple[Any, str], ...] = _ACIK_KAPALI
     # Beyin bu değeri kurulurken okur; değişince yeniden kurulmalı.
     beyin: bool = False
+    # Aynısı seslendirici için.
+    ses: bool = False
 
     def oku(self, cfg: Any) -> Any:
         bolum, alan = self.ad.split(".")
@@ -77,6 +79,12 @@ AYARLAR = (
         "stt.yerel_bosalt_s", "Dinleme", "Ekran kartı belleğini boşaltma",
         "Konuşulmayınca yaklaşık 1 GB bellek boşalır; sonraki komutta geri yüklenir.",
         ((30.0, "30 sn"), (300.0, "5 dk"), (0.0, "Hiçbir zaman")),
+    ),
+    Ayar(
+        "tts.provider", "Konuşma", "Arixsa'nın sesi",
+        "Elif daha doğaldır, uzun cümlelere yaklaşık 1 sn geç başlar. Eski ses hemen başlar.",
+        (("canora", "Elif (kadın)"), ("piper", "Eski ses (erkek)")),
+        ses=True,
     ),
     Ayar(
         "brain.claude_model", "Yapay zekâ", "Cevap veren model",
