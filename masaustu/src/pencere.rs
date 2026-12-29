@@ -1415,7 +1415,8 @@ impl Pencere {
     fn sag(&self) -> Element<'_, Mesaj> {
         // Küreye basınca "Hey Arixsa" demeden dinler.
         let konusulur = self.motor == Motor::Acik { sesli: true } && self.asama == Asama::Bekliyor;
-        let kure = button(shader(Kure { asama: self.asama, seviye: self.seviye }).width(Fill).height(300))
+        let kure = Kure { asama: self.asama, seviye: self.seviye, canli: self.motor != Motor::Kapali };
+        let kure = button(shader(kure).width(Fill).height(300))
             .padding(0)
             .style(|_, _| button::Style::default())
             .on_press_maybe(konusulur.then_some(Mesaj::Konus));

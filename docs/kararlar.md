@@ -1288,3 +1288,19 @@ karttan inince `malloc_trim` çağrılır (`bellek.py`).
 |---|---|---|
 | açılıştan sonra | 2777 MB | 1505 MB |
 | boşta, Whisper RAM'deyken | 3981 MB | 2733 MB |
+
+## K-054 — Küre bakılmadığında yavaşlar, motor kapalıyken durur
+
+Küre beklerken hep saniyede 30 kare çiziliyordu. Artık pencere odakta değilken beklerken 10, dinlerken
+ve konuşurken 30 kare çizer. Motor kapanınca 2 saniyede durulur ve bir daha çizilmez. Odaktaki
+pencerede görünüş değişmedi.
+
+Pencerenin işlemci yükü (tek çekirdeğin yüzdesi; sanal oturum, 60 Hz, taklit motor):
+
+| Durum | önce | sonra |
+|---|---|---|
+| bekliyor, odakta | 3,1 | 3,1 |
+| bekliyor, arkada | 3,0 | 1,3 |
+| konuşuyor, arkada | 5,5 | 3,0 |
+| motor kapalı, arkada | 3,0 | 0,4 |
+| motor kapalı, odakta | 3,0 | 0,3 |

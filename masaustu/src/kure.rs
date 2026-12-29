@@ -45,10 +45,18 @@ pub struct Kure {
     pub asama: Asama,
     /// Mikrofon seviyesi (0..1).
     pub seviye: f32,
+    /// Motor kapalıysa küre durulur ve bir daha çizilmez.
+    pub canli: bool,
 }
+
+/// Motor kapandıktan sonra parlaklığın yerine oturması için tanınan süre (sn).
+const DURULMA: f32 = 2.0;
 
 pub struct Durum {
     son: Option<Instant>,
+    odakta: bool,
+    /// Motor kapandığından beri geçen süre (sn).
+    kapali: f32,
     t: f32,
     donus: f32,
     akis: f32,
@@ -62,7 +70,7 @@ pub struct Durum {
 impl Default for Durum {
     fn default() -> Self {
         let (parlaklik, hiz, enerji) = Asama::Bekliyor.profil();
-        Durum { son: None, t: 0.0, donus: 0.0, akis: 0.0, hiz, iz: 0.0, seviye: 0.0, enerji, parlaklik }
+        Durum { son: None, odakta: true, kapali: 0.0, t: 0.0, donus: 0.0, akis: 0.0, hiz, iz: 0.0, seviye: 0.0, enerji, parlaklik }
     }
 }
 
@@ -71,8 +79,23 @@ fn yaklas(dt: f32, sure: f32) -> f32 {
 }
 
 impl Durum {
+    /// Sonraki kareye kadar beklenecek süre: sıfır ekranın hızıdır, `None` durmak.
+    fn aralik(&self, k: &Kure) -> Option<Duration> {
+        if !k.canli && self.kapali >= DURULMA {
+            return None;
+        }
+        // Beklerken hareket çok yavaş, arkadaki pencereye de bakılmıyor: kartı ve pili yormasın.
+        Some(Duration::from_millis(match (k.asama, self.odakta) {
+            (Asama::Bekliyor, true) => 33,
+            (Asama::Bekliyor, false) => 100,
+            (_, true) => 0,
+            (_, false) => 33,
+        }))
+    }
+
     fn ilerlet(&mut self, dt: f32, k: &Kure) {
         self.t += dt;
+        self.kapali += dt;
         let hedef = if k.asama == Asama::Dinliyor { k.seviye.clamp(0.0, 1.0) } else { 0.0 };
         let sure = if hedef > self.seviye { 0.06 } else { 0.28 };
         self.seviye += (hedef - self.seviye) * yaklas(dt, sure);
@@ -111,15 +134,29 @@ impl<M> shader::Program<M> for Kure {
         _: Rectangle,
         _: mouse::Cursor,
     ) -> Option<shader::Action<M>> {
-        let Event::Window(window::Event::RedrawRequested(simdi)) = olay else { return None };
-        let dt = d.son.map_or(0.016, |s| simdi.duration_since(s).as_secs_f32()).min(0.1);
-        d.son = Some(*simdi);
+        let simdi = match olay {
+            Event::Window(window::Event::RedrawRequested(t)) => *t,
+            Event::Window(window::Event::Focused) => {
+                d.odakta = true;
+                return Some(shader::Action::request_redraw());
+            }
+            Event::Window(window::Event::Unfocused) => {
+                d.odakta = false;
+                return None;
+            }
+            _ => return None,
+        };
+        if self.canli {
+            d.kapali = 0.0;
+        }
+        // Pencerenin başka bir nedenle çizilmesi duran küreyi kımıldatmasın.
+        d.aralik(self)?;
+        let dt = d.son.map_or(0.016, |s| simdi.duration_since(s).as_secs_f32()).min(0.15);
+        d.son = Some(simdi);
         d.ilerlet(dt, self);
-        Some(if self.asama == Asama::Bekliyor {
-            // Beklerken hareket çok yavaş; kartı ve pili boşuna yormasın.
-            shader::Action::request_redraw_at(*simdi + Duration::from_millis(33))
-        } else {
-            shader::Action::request_redraw()
+        d.aralik(self).map(|a| match a {
+            Duration::ZERO => shader::Action::request_redraw(),
+            a => shader::Action::request_redraw_at(simdi + a),
         })
     }
 
@@ -377,7 +414,7 @@ mod testler {
 
     #[test]
     fn hareket_kare_hizindan_bagimsiz() {
-        let k = Kure { asama: Asama::Konusuyor, seviye: 0.0 };
+        let k = Kure { asama: Asama::Konusuyor, seviye: 0.0, canli: true };
         let kos = |fps: u32| {
             let mut d = Durum::default();
             for _ in 0..fps * 2 {
@@ -387,5 +424,45 @@ mod testler {
         };
         let (a, b) = (kos(30), kos(180));
         assert!((a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.01, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn arkada_yavaslar_motor_kapaninca_durur() {
+        use shader::Program;
+        let kure = |asama, canli| Kure { asama, seviye: 0.0, canli };
+        let ver = |k: &Kure, d: &mut Durum, o| {
+            let a: Option<shader::Action<()>> =
+                k.update(d, &Event::Window(o), Rectangle::default(), mouse::Cursor::Unavailable);
+            a.is_some()
+        };
+        let ms = |d: &Durum, k: &Kure| d.aralik(k).map(|a| a.as_millis());
+        let (bekler, konusur) = (kure(Asama::Bekliyor, true), kure(Asama::Konusuyor, true));
+        let mut d = Durum::default();
+        assert_eq!((ms(&d, &bekler), ms(&d, &konusur)), (Some(33), Some(0)));
+        ver(&bekler, &mut d, window::Event::Unfocused);
+        assert_eq!((ms(&d, &bekler), ms(&d, &konusur)), (Some(100), Some(33)));
+        assert!(ver(&bekler, &mut d, window::Event::Focused));
+        assert_eq!(ms(&d, &bekler), Some(33));
+
+        // Uzun süre açık kaldıktan sonra kapanınca da önce durulur, sonra durur.
+        let kapali = kure(Asama::Bekliyor, false);
+        let mut t = Instant::now();
+        let mut kos = |k: &Kure, d: &mut Durum, kare: u32| {
+            let mut n = 0;
+            for _ in 0..kare {
+                t += Duration::from_millis(33);
+                n += ver(k, d, window::Event::RedrawRequested(t)) as u32;
+            }
+            n
+        };
+        assert_eq!(kos(&konusur, &mut d, 200), 200);
+        let n = kos(&kapali, &mut d, 200);
+        assert!((55..70).contains(&n), "{n}");
+        assert!((d.parlaklik - Asama::Bekliyor.profil().0).abs() < 0.02, "{}", d.parlaklik);
+        let donus = d.donus;
+        assert_eq!((kos(&kapali, &mut d, 5), d.donus), (0, donus));
+        // Motor açılınca yeniden döner.
+        assert_eq!(kos(&bekler, &mut d, 5), 5);
+        assert!(d.donus != donus);
     }
 }
