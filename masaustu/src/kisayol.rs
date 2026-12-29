@@ -26,6 +26,7 @@ pub enum Kisayol {
     /// Terminal odaktayken kabuğundur: Claude Code'da "arka plana al".
     SolPanelTerminalDisi,
     Arixsa,
+    SagPanel,
     /// Terminal odaktayken programındır (Emacs, tmux).
     Konus,
     Ara,
@@ -99,6 +100,7 @@ pub fn bul(yalin: &Key, tus: &Key, fiziksel: Physical, m: Modifiers) -> Option<K
         ('b', true) => SolPanel,
         ('b', false) => SolPanelTerminalDisi,
         ('i', false) => Arixsa,
+        ('i', true) => SagPanel,
         ('f', false) => Ara,
         ('z', true) => Sade,
         ('k', false) => Liste,
@@ -138,6 +140,7 @@ pub const LISTE: [&[Bolum]; 2] = [
             &[
                 ("Ctrl G", "Kaynak denetimi"),
                 ("Ctrl Shift B", "Sol panel"),
+                ("Ctrl Shift I", "Arixsa paneli"),
                 ("Ctrl I", "Arixsa'ya yaz"),
                 ("Ctrl Space", "Bas-konuş (terminal dışında)"),
                 ("Ctrl Shift Z", "Sade görünüm"),
@@ -188,6 +191,7 @@ mod testler {
         let c = Modifiers::CTRL;
         assert_eq!(k("ı", "ı", Code::KeyI, c), Some(Kisayol::Arixsa));
         assert_eq!(k("i", "i", Code::Quote, c), Some(Kisayol::Arixsa));
+        assert_eq!(k("ı", "I", Code::KeyI, c | Modifiers::SHIFT), Some(Kisayol::SagPanel));
         // AltGr+8 ayraçtır, 8. sekme değil.
         assert_eq!(k("8", "[", Code::Digit8, c), Some(Kisayol::Bolme(-1)));
         assert_eq!(k("ğ", "ğ", Code::BracketLeft, c), Some(Kisayol::Bolme(-1)));

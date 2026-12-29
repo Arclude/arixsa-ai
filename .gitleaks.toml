@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+# Tarayıcı eklentisinin AÇIK anahtarı: eklentinin kimliği bundan gelir, gizli değildir.
+[[allowlists]]
+condition = "AND"
+paths = ['''^src/jarvis/tarayici/eklenti/manifest\.json$''']
+regexes = ['''^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr0k2OP3gsEJiGytM''']

@@ -18,6 +18,7 @@ class SahteJarvis:
         self.asama = Asama.BEKLIYOR
         self.dinleme_acik = True
         self.cagrilar: list = []
+        self.baglanti = {"baglantilar": [], "araclar": []}
 
     def eksik_gereksinimler(self) -> list[str]:
         return []
@@ -30,6 +31,9 @@ class SahteJarvis:
 
     def ayarlar(self) -> list[dict]:
         return []
+
+    def araclar(self) -> dict:
+        return self.baglanti
 
     def ayar_degistir(self, ad, deger) -> None:
         if ad != "vad.barge_in":
@@ -204,3 +208,15 @@ async def test_metin_komutu_gercek_cekirdekle(tmp_path) -> None:
     finally:
         await s.kapat()
         await j._kapat()  # noqa: SLF001
+
+
+async def test_baglanti_degisince_pencereye_gider(ortam) -> None:
+    s, j, vy, baglan = ortam
+    p = await baglan()
+    assert (await p.oku())["araclar"] == {"baglantilar": [], "araclar": []}
+    j.baglanti = {"baglantilar": [{"ad": "Tarayıcı", "durum": "bagli"}], "araclar": []}
+    s.araclari_yay()
+    s.araclari_yay()  # değişmediyse yinelenmez
+    vy.yayinla(Olay.BILGI, metin="son")
+    gelen = [await p.oku() for _ in range(2)]
+    assert gelen == [{"t": "araclar", "araclar": j.baglanti}, {"t": "bilgi", "metin": "son"}]

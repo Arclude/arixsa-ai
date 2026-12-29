@@ -42,6 +42,16 @@ jobs:
         run: uv run --no-sync python -c "from openwakeword.utils import download_models as i; i(['hey_arixsa'])"
       - run: uv run --no-sync pytest -q
 
+  tarayici:
+    name: Tarayıcı eklentisi (gerçek Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/tarayici_dene.sh
+
   pencere:
     name: Pencere (Rust)
     runs-on: ubuntu-24.04

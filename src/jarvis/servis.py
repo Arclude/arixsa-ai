@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import Config
 from .olaylar import Asama, Cevap, Olay, OlayVeriyolu
+from .tarayici import KOPRU
 
 if TYPE_CHECKING:
     from .app import Jarvis
@@ -62,6 +63,7 @@ class Servis:
         self._gecmis: deque[dict[str, Any]] = deque(maxlen=GECMIS)
         self._sesli: bool | None = None  # None: motor henüz hazır değil
         self._eksik = jarvis.eksik_gereksinimler()
+        self._araclar = jarvis.araclar()
 
         a = olaylar.abone_ol
         a(Olay.ASAMA, lambda asama: self._yay({"t": "asama", "asama": asama.name}))
@@ -83,10 +85,12 @@ class Servis:
             "ayrinti": cevap.ayrinti,
             "sure_ms": round(cevap.sure_ms),
         })
+        self.araclari_yay()  # ClickUp ya da Gmail bu turda kullanılmış olabilir
 
     def _hazir(self, sesli: bool) -> None:
         self._sesli = sesli
         self._yay({"t": "hazir", "sesli": sesli, "eksik": self._eksik})
+        self.araclari_yay()  # MCP sunucuları açılışta bağlandı
 
     def _ileti(self, veri: dict[str, Any]) -> None:
         self._gecmis.append(veri)
@@ -114,7 +118,14 @@ class Servis:
             "eksik": self._eksik,
             "gecmis": list(self._gecmis),
             "ayarlar": self._jarvis.ayarlar(),
+            "araclar": self._jarvis.araclar(),
         }
+
+    def araclari_yay(self) -> None:
+        """Bağlantılar değiştiyse pencereye bildirir."""
+        if (yeni := self._jarvis.araclar()) != self._araclar:
+            self._araclar = yeni
+            self._yay({"t": "araclar", "araclar": yeni})
 
     # --- pencere → motor ------------------------------------------------ #
 
@@ -242,6 +253,11 @@ async def calistir(cfg: Config) -> int:
     dongu = asyncio.get_running_loop()
     for s in (signal.SIGINT, signal.SIGTERM):
         dongu.add_signal_handler(s, jarvis.durdur)
+    KOPRU.degisince = servis.araclari_yay
+    try:
+        await KOPRU.baslat()
+    except OSError as exc:
+        log.warning("Tarayıcı köprüsü açılamadı: %s", exc)
     motor = asyncio.create_task(jarvis.gui_calistir())
     dur = asyncio.create_task(jarvis.durmasini_bekle())
     try:
@@ -254,6 +270,7 @@ async def calistir(cfg: Config) -> int:
             with contextlib.suppress(asyncio.CancelledError):
                 await g
     finally:
+        await KOPRU.kapat()
         await servis.kapat()
     # İstenmeden bittiyse systemd yeniden başlatsın.
     return 0 if istendi else 1

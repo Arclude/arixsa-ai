@@ -85,11 +85,11 @@ impl Durum {
             return None;
         }
         // Beklerken hareket çok yavaş, arkadaki pencereye de bakılmıyor: kartı ve pili yormasın.
-        Some(Duration::from_millis(match (k.asama, self.odakta) {
-            (Asama::Bekliyor, true) => 33,
-            (Asama::Bekliyor, false) => 100,
+        Some(Duration::from_micros(match (k.asama, self.odakta) {
+            (Asama::Bekliyor, true) => 16_667,
+            (Asama::Bekliyor, false) => 100_000,
             (_, true) => 0,
-            (_, false) => 33,
+            (_, false) => 33_333,
         }))
     }
 
@@ -438,11 +438,11 @@ mod testler {
         let ms = |d: &Durum, k: &Kure| d.aralik(k).map(|a| a.as_millis());
         let (bekler, konusur) = (kure(Asama::Bekliyor, true), kure(Asama::Konusuyor, true));
         let mut d = Durum::default();
-        assert_eq!((ms(&d, &bekler), ms(&d, &konusur)), (Some(33), Some(0)));
+        assert_eq!((ms(&d, &bekler), ms(&d, &konusur)), (Some(16), Some(0)));
         ver(&bekler, &mut d, window::Event::Unfocused);
         assert_eq!((ms(&d, &bekler), ms(&d, &konusur)), (Some(100), Some(33)));
         assert!(ver(&bekler, &mut d, window::Event::Focused));
-        assert_eq!(ms(&d, &bekler), Some(33));
+        assert_eq!(ms(&d, &bekler), Some(16));
 
         // Uzun süre açık kaldıktan sonra kapanınca da önce durulur, sonra durur.
         let kapali = kure(Asama::Bekliyor, false);

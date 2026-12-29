@@ -37,6 +37,10 @@ pub enum Simge {
     MikrofonKapali,
     Guc,
     Ayar,
+    SolPanel,
+    SagPanel,
+    Kure,
+    Bilgi,
     /// Onay kutusu: boş, yarım (`false`) ya da dolu (`true`).
     Kutu(Option<bool>),
 }
@@ -169,6 +173,13 @@ impl Simge {
                 ],
                 &[],
             ),
+            Simge::SolPanel | Simge::SagPanel => {
+                let x = if matches!(self, Simge::SolPanel) { 4.5 } else { 7.5 };
+                let cerceve = [(1.0, 1.5), (11.0, 1.5), (11.0, 10.5), (1.0, 10.5), (1.0, 1.5)];
+                cizgiler(&[&cerceve, &[(x, 1.5), (x, 10.5)]], &[])
+            }
+            Simge::Bilgi => cizgiler(&[&[(6.0, 5.4), (6.0, 8.6)]], &[(6.0, 6.0, 5.0), (6.0, 3.6, 0.3)]),
+            Simge::Kure => cizgiler(&[&[(1.0, 6.0), (11.0, 6.0)]], &[(6.0, 6.0, 5.0), (6.0, 6.0, 2.2)]),
             Simge::Kutu(ic) => {
                 let kare: &[(f32, f32)] =
                     &[(1.0, 1.0), (11.0, 1.0), (11.0, 11.0), (1.0, 11.0), (1.0, 1.0)];

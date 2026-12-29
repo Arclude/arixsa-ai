@@ -53,6 +53,10 @@ _OKUMA: dict[str, tuple[str, ...]] = {
     ),
 }
 
+SERVISLER = tuple(_OKUMA)
+# Servis → son sorunun sonucu ("bagli" ya da "hata") ve açıklaması; pencerede görünür.
+SON_DURUM: dict[str, tuple[str, str]] = {}
+
 _EK = {
     "ClickUp": '"Benim" denince önce get_user ile kullanıcıyı bul.',
     "Gmail": """İki ayrı hesap var; soru birini belirtmiyorsa İKİSİNE de bak ve her
@@ -129,6 +133,16 @@ def _argumanlar(servis: str, soru: str, kapali: set[str]) -> list[str]:
 
 async def hesaba_sor(servis: str, soru: str, *, komut: list[str] | None = None) -> str:
     """Soruyu servisin okuma araçlarıyla cevaplatır. Hata: `HesapHatasi`."""
+    try:
+        cevap = await _sor(servis, soru, komut)
+    except HesapHatasi as exc:
+        SON_DURUM[servis] = ("hata", str(exc))
+        raise
+    SON_DURUM[servis] = ("bagli", f"Claude hesabından, son kullanım {datetime.now():%H:%M}")
+    return cevap
+
+
+async def _sor(servis: str, soru: str, komut: list[str] | None) -> str:
     if komut is None:
         yol = claude_yolu()
         if yol is None:

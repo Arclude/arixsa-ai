@@ -49,6 +49,7 @@ class Plan:
     yap: Callable[[], Awaitable[str]]
     ozet: str = ""   # onay penceresinde görünen açıklama
     sozlu: str = ""  # sesle sorulan soru; boşsa onay yalnızca ekrandan verilir
+    onaysiz: bool = False  # aracın KODU bu çağrıyı zararsız buldu; modelin sözüyle verilmez
 
 
 def jarvis_tool(
@@ -115,6 +116,9 @@ def _kapiyla_sar(
                 return sonuc
             plan = sonuc
 
+        if plan.onaysiz:
+            return await _calistir(arac_adi, plan)
+
         # 1) Yetkilendirme. Politika yoksa bu bir kurulum hatasıdır:
         #    gürültülü logla ama turu düşürme — ve gövdeyi ÇALIŞTIRMA.
         try:
@@ -137,14 +141,18 @@ def _kapiyla_sar(
             return f"İşlem yapılmadı: {karar.gerekce}."
 
         # 2) Yalnızca yetki verildiyse gövde çalışır.
-        try:
-            return await plan.yap()
-        except Exception as exc:  # noqa: BLE001
-            # Araç hatası tüm turu düşürmemeli — model toparlayabilsin.
-            log.exception("Araç '%s' hata verdi", arac_adi)
-            return f"Araç hatası ({arac_adi}): {exc}"
+        return await _calistir(arac_adi, plan)
 
     return kapili
+
+
+async def _calistir(arac_adi: str, plan: Plan) -> str:
+    try:
+        return await plan.yap()
+    except Exception as exc:  # noqa: BLE001
+        # Araç hatası tüm turu düşürmemeli — model toparlayabilsin.
+        log.exception("Araç '%s' hata verdi", arac_adi)
+        return f"Araç hatası ({arac_adi}): {exc}"
 
 
 def harici_arac_kaydet(

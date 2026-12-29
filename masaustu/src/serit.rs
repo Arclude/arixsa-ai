@@ -5,12 +5,18 @@ use iced::widget::{column, container, row, space, text, tooltip};
 use iced::{Alignment, Border, Color, Element, Fill, Length, border};
 
 use crate::kullanim::{Hal, Limit, Ozet, kisa, saat, simdi};
-use crate::tema;
+use crate::motor::Araclar;
+use crate::{araclar, tema};
 
 pub const YUKSEKLIK: f32 = 50.0;
 
 /// `arterm`: Arixsa'nın içinde açık, Claude dışındaki ajanlar.
-pub fn serit<'a, M: 'a>(o: &'a Ozet, arterm: usize, genislik: f32) -> Element<'a, M> {
+pub fn serit<'a, M: Clone + 'a>(
+    o: &'a Ozet,
+    arterm: usize,
+    genislik: f32,
+    motor: Option<(&'a Araclar, M)>,
+) -> Element<'a, M> {
     let cubuk = genislik >= 1000.0;
     let mut limitler = row![limit("5 saat", o.bes_saat, cubuk)].spacing(22);
     if genislik >= 760.0 {
@@ -41,10 +47,14 @@ pub fn serit<'a, M: 'a>(o: &'a Ozet, arterm: usize, genislik: f32) -> Element<'a
             space().width(16),
             ipucu(hap(limitler.into()), limit_ayrinti(o)),
             space::horizontal(),
-            ipucu(hap(oturum.into()), oturum_ayrinti(o)),
-            space().width(6),
-            ipucu(hap(token.into()), token_ayrinti(o)),
         ]
+        .push(motor.map(|(a, ac)| araclar::hap(a, genislik >= 1100.0, ac)))
+        .push(space().width(6))
+        .extend([
+            ipucu(hap(oturum.into()), oturum_ayrinti(o)),
+            space().width(6).into(),
+            ipucu(hap(token.into()), token_ayrinti(o)),
+        ])
         .align_y(Alignment::Center),
     )
     .padding([0, 14])
@@ -58,11 +68,11 @@ fn hap<'a, M: 'a>(e: Element<'a, M>) -> Element<'a, M> {
     container(e).padding([0, 14]).center_y(32).style(|_| tema::cam(tema::HAP)).into()
 }
 
-fn etiket<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
+pub fn etiket<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
     text(s).size(13).color(tema::SOLUK_ACIK).wrapping(text::Wrapping::None).into()
 }
 
-fn deger<'a, M: 'a>(s: String) -> Element<'a, M> {
+pub fn deger<'a, M: 'a>(s: String) -> Element<'a, M> {
     text(s).size(13).font(tema::SANS_KALIN).wrapping(text::Wrapping::None).into()
 }
 

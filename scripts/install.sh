@@ -48,6 +48,9 @@ if [[ "${1:-}" == "--kaldir" ]]; then
   systemctl --user disable --now arixsa.service 2>/dev/null || true
   rm -f "$BIRIM"
   systemctl --user daemon-reload || true
+  for py in "$(uv tool dir)/jarvis/bin/python" "$KOK/.venv/bin/python"; do
+    if [[ -x "$py" ]]; then "$py" -m jarvis.tarayici.kur --kaldir 2>/dev/null || true; break; fi
+  done
   uv tool uninstall jarvis 2>/dev/null || true
   rm -f "$HOME/.local/bin/jarvis" "$HOME/.local/bin/arixsa"
   eskiyi_kaldir
@@ -124,6 +127,8 @@ else
   SES_PY="$KOK/.venv/bin/python"
 fi
 "$SES_PY" -m jarvis.tts.enpe || sarı "  ⚠ Ses indirilemedi; sonra: $SES_PY -m jarvis.tts.enpe"
+
+"$SES_PY" -m jarvis.tarayici.kur || sarı "  ⚠ Tarayıcı bağlantısı kurulamadı; Arixsa onsuz da çalışır."
 
 CALISTIR="$HOME/.local/bin/arixsa"
 

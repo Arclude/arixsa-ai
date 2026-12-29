@@ -18,6 +18,8 @@ import sounddevice as sd
 log = logging.getLogger("jarvis.audio.player")
 
 _SESSIZLIK_PADDING_MS = 120  # sonda kırpılmayı önler
+# `write()` parça bitene kadar bloklar ve yarıda kesilemez; parça bir cümle olabilir.
+_YAZMA_MS = 40
 
 
 class StreamPlayer:
@@ -76,8 +78,13 @@ class StreamPlayer:
                     # verildiği an duyulmaya başlıyor.
                     self._ilk_ses_ts = time.perf_counter()
                     self._ilk_ses.set()
-                self._stream.write(parca)
-                self._calan_ms += len(parca) / self._sample_rate * 1000
+                adim = self._sample_rate * _YAZMA_MS // 1000
+                for i in range(0, len(parca), adim):
+                    if self._iptal.is_set():
+                        break
+                    dilim = parca[i : i + adim]
+                    self._stream.write(dilim)
+                    self._calan_ms += len(dilim) / self._sample_rate * 1000
 
             if not self._iptal.is_set():
                 # Kuyruk boşaldığında donanım tamponu hâlâ dolu olabilir;
@@ -91,7 +98,11 @@ class StreamPlayer:
         finally:
             if self._stream is not None:
                 try:
-                    self._stream.stop()
+                    # stop() tamponda kalanı çalar, abort() atar.
+                    if self._iptal.is_set():
+                        self._stream.abort()
+                    else:
+                        self._stream.stop()
                     self._stream.close()
                 except Exception:  # noqa: BLE001
                     pass

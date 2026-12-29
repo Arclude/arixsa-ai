@@ -152,6 +152,13 @@ Sağ panelde küre motorun durumunu gösterir: dinlerken **mikrofonun gerçek se
 dalgalanır. Küreye basmak (ya da terminal dışında `Ctrl+Space`) uyandırma kelimesi olmadan
 dinletir. Mikrofon düğmesi "Hey Arixsa" dinlemesini duraklatır, güç düğmesi motoru kapatır.
 
+Yan panelleri kenarından sürükleyerek boyutlandırabilirsin; kenara çift tıklamak ilk boya döndürür. Alt
+çubuğun iki ucundaki düğmeler (`Ctrl+Shift+B`, `Ctrl+Shift+I`) panelleri açıp kapatır. Kürenin
+köşesindeki düğme yalnızca küreyi gizler; gizliyken çizilmediği için işlemciyi ve pili yormaz.
+
+Üst şeritteki **bilgi düğmesi** Arixsa'nın nelere bağlı olduğunu (tarayıcı, ClickUp, Gmail, MCP
+sunucuları) ve kaç aracı olduğunu gösterir. Tıklayınca bütün araçlar ve hangilerinin onay istediği açılır.
+
 **Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, ses, model, yedek, günlük.
 Seçimler `~/.config/jarvis/ayarlar.json`da durur ve `config/jarvis.toml`'u ezer (K-053).
 
@@ -247,6 +254,26 @@ kapatmak için: `config/jarvis.toml` → `[web] arama_etkin = false`.
 
 ---
 
+## Tarayıcı
+
+Arixsa Chrome, Chromium, Brave, Edge ya da Vivaldi'de sayfa açabilir, okuyabilir, tıklayabilir ve
+yazabilir. Sayfa açmak hemen çalışır; gerisi için eklentiyi bir kez elle yükle:
+
+1. Tarayıcının eklentiler sayfasını aç (ör. `chrome://extensions`), **Geliştirici modu**nu aç.
+2. **Paketlenmemiş öğe yükle**'ye bas, `~/.local/share/jarvis/tarayici/eklenti` klasörünü seç. Dosya
+   penceresinde gizli klasörler `Ctrl+H` ile görünür.
+
+Tarayıcıyı sonradan kurduysan Arixsa'nın kurulumunu yeniden çalıştır. Snap ve Flatpak tarayıcılar ile
+Firefox desteklenmiyor.
+
+- Arixsa yalnızca kendi açtığı, **Arixsa** grubundaki sekmeleri görür. Senin sekmelerini listeleyemez
+  ve okuyamaz; ama kendi sekmeleri senin profilinde açılır, sitelerde oturumun açıktır.
+- Düğmeye basmak, yazmak, "satın al" ve "sil" gibi bağlantılar ve modelin kurduğu adresler onay ister.
+  Site ana sayfaları, bilinen sitelerde arama ve sıradan bağlantılar istemez.
+- Parola ve kart alanlarına hiç yazmaz.
+
+---
+
 ## Güvenlik modeli
 
 Araçlar risk seviyesine göre sınıflandırılır ve onay **kodda** zorlanır,
@@ -257,7 +284,7 @@ kodda bypass yolu olmayan bir kontrol aşılamaz.
 | Risk | Araçlar | Onay | Hızlı yol |
 |---|---|---|---|
 | düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal,<br>ClickUp görevlerini ve Gmail'i oku | yok | ✓ |
-| orta | uygulama/pencere kapat | ekrandan ya da sesle ("evet" yeter) | ✗ |
+| orta | uygulama/pencere kapat, tarayıcıda tıkla ve yaz | ekrandan ya da sesle ("evet" yeter) | ✗ |
 | yüksek | program kur, dosya yaz, dosya sil, shell komutu | ekrandan (tam parametre) ya da sesle "onaylıyorum" | ✗ |
 | orta | MCP araçları | yalnızca ekrandan | ✗ |
 
@@ -308,7 +335,8 @@ src/jarvis/
             openai_uyumlu (Gemini/OpenRouter/Ollama), prompts,
             router + intents (hızlı yol), turkce_sayi, turkce_zaman
   tools/    registry (onay kapısı), desktop, files (yol doğrulama),
-            shell (beyaz liste), notes (not + hatırlatıcı)
+            shell (beyaz liste), notes (not + hatırlatıcı), tarayici
+  tarayici/ tarayıcı eklentisi ve bağlantısı
   security/ policy (risk), confirm (kdialog), sanitize (içerik sarmalama)
   olaylar.py    çekirdek → arayüz olay veriyolu
   servis.py     `jarvis --servis`: motoru yerel soketle pencereye bağlar
