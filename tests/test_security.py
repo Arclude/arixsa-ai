@@ -149,10 +149,10 @@ async def test_onay_parametreleri_tam_gosterir() -> None:
 
     politika = Politika(Yakalayan())
     await politika.yetkilendir(
-        "dosya_sil", Risk.YUKSEK, {"yol": "/home/toygar/Belgeler/önemli.txt"}
+        "dosya_sil", Risk.YUKSEK, {"yol": "/home/kullanici/Belgeler/önemli.txt"}
     )
 
-    assert "/home/toygar/Belgeler/önemli.txt" in yakalanan[0]
+    assert "/home/kullanici/Belgeler/önemli.txt" in yakalanan[0]
     assert "dosya_sil" in yakalanan[0]
 
 
