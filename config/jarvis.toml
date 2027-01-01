@@ -67,7 +67,7 @@ language = "tr"
 # Watch" oluyordu; cümle verilince kısa komutlarda 32'de 17 → 26 doğru (K-050).
 # "task" geçmeyince "taslara", "kaskları" duyuluyordu (K-055).
 # "Onaylıyorum" YAZMA: gürültüden uydurulursa bir işi onaylamış olur.
-yerel_ipucu = "Hey Arixsa, Spotify'ı aç. Firefox'u kapat, sesi kıs. ClickUp'taki tasklara bak. Konsole, Dolphin, Kate, Discord, Obsidian, Brave, VLC, Belgeler."
+yerel_ipucu = "Hey Arixsa, Spotify'ı aç. Firefox'u kapat, sesi kıs. ClickUp'taki tasklara bak. Claude'a yaz. Konsole, Dolphin, Kate, Discord, Obsidian, Brave, VLC, Belgeler."
 # Deepgram keyterm prompting: yanlış duyulan özel adları buraya ekle
 keyterms = ["Arixsa", "Jarvis", "Firefox", "Spotify", "Konsole", "Dolphin", "Kate", "Belgeler"]
 

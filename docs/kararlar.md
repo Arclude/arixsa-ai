@@ -1548,4 +1548,8 @@ yapıştırır ve 200 ms sonra Enter'a basar. Motor pencereye mevcut soketten so
 - Claude izin ya da cevap bekliyorsa hiç yazılmaz: gönderilen Enter o izni verirdi. Pencere hem bunu hem
   programın değişmediğini Enter'dan hemen önce yeniden denetler.
 - Birden çok pencere açıksa en son öne gelen kullanılır. Yalnızca Arixsa'nın kendi terminalleri görülür.
+- Ses tanıma "Claude'a"yı "kolda", "koda" diye duyuyordu. Örnek cümleye "Claude'a yaz." eklenince yapay sesle
+  3/24 → 15/24 (öteki komutlar 22/28, değişmedi). Kalan biçimler, ardından "söyle", "yaz", "sor" gelirse
+  kodda düzeltilir. Yapay sesle bütün zincirde 12 cümlenin 12'si terminale ulaştı; 1'i onay istedi, 1'i
+  ("Konuda" diye duyulan, sonradan düzeltildi) öteki terminale gitti. Gerçek mikrofonla ölçülmedi.
 - Bilinen sınır: kutuda yarım kalmış bir yazı varsa yeni metin onun sonuna eklenip birlikte gönderilir.

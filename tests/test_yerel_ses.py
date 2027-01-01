@@ -647,3 +647,19 @@ async def test_cikis_tamponu_temizler(sahte_model):
 )
 def test_yuzde_isareti_sozcuge_cevrilir(ham: str, beklenen: str):
     assert YerelStream._duzelt(ham) == beklenen
+
+
+@pytest.mark.parametrize(("ham", "beklenen"), [
+    ("Kolda testleri çalıştırmasını söyle.", "Claude'a testleri çalıştırmasını söyle."),
+    ("Kulu da testleri çalıştırmasını söyler.", "Claude'a testleri çalıştırmasını söyler."),
+    ("Terminaldeki koda devam et yaz.", "Terminaldeki Claude'a devam et yaz."),
+    ("Kodasor, kaç test var?", "Claude'a sor, kaç test var?"),
+    ("Cool'u da sor, kaç test var?", "Claude'a sor, kaç test var?"),
+    ("Konuda yaptıklarını özetlemesini söyle.", "Claude'a yaptıklarını özetlemesini söyle."),
+    ("Koda bak, hata var mı?", "Koda bak, hata var mı?"),
+    ("Kolumda bir ağrı var, doktora yaz.", "Kolumda bir ağrı var, doktora yaz."),
+    ("Bu konuda ne düşünüyorsun, söyle.", "Bu konuda ne düşünüyorsun, söyle."),
+    ("Şu koda bir satır yaz.", "Şu koda bir satır yaz."),
+])
+def test_claude_adi_duzeltilir(ham, beklenen) -> None:
+    assert YerelStream._duzelt(ham) == beklenen  # noqa: SLF001

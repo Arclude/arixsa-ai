@@ -120,6 +120,15 @@ def cuda_hazir() -> bool:
 # çevirmezsek komut gereksiz yere dil modeline düşer.
 _YUZDE = re.compile(r"%\s*(\d+)")
 
+# "Claude'a … söyle" ölçümde hep bu biçimlerde bozuldu (K-074). "Koda bak" gibi gerçek
+# cümlelere dokunmamak için yalnızca başta ya da "terminaldeki"nden sonra ve ardından bir
+# iletme fiili gelince düzeltilir.
+_CLAUDE = re.compile(
+    r"(^\W*|terminaldeki )(?:k[ou]l?u? ?da|kodda|konuda|colu?da|cool'?u ?da|cro[wv]'?da|klo[dt]'?a)"
+    r"(?: |(?=sor\b))(?=(?:.*\s)?(?:söyle|yaz|sor|ilet|gönder))",
+    re.IGNORECASE,
+)
+
 # VAD kırptıktan sonra bundan az konuşma kalıyorsa metin uydurmadır.
 _ASGARI_KONUSMA_S = 0.35
 
@@ -510,6 +519,7 @@ class YerelStream:
         if cls._uydurma_mi(metin):
             log.info("Whisper uydurması atıldı: %r", sozler(metin))
             return ""
+        metin = _CLAUDE.sub(r"\1Claude'a ", metin)
         return _YUZDE.sub(r"yüzde \1", metin)
 
     @staticmethod
