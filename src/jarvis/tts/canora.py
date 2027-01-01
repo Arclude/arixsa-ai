@@ -90,15 +90,24 @@ def okunusla(metin: str) -> str:
 
 
 def _fonemlestirici():
-    """`espeak-ng` programı yerine Piper'ın içindeki aynı motor kullanılır."""
+    """`espeak-ng` programı yerine Piper'ın içindeki aynı motor kullanılır.
+
+    espeak süreçte İKİNCİ kez başlatılırsa bozuk fonem veriyor ya da çöküyor (K-069).
+    Bu yüzden Piper sesinin kullandığı tek nesne, onun kilidiyle paylaşılır.
+    """
+    from piper import voice as piper_ses
     from piper.phonemize_espeak import EspeakPhonemizer
 
-    espeak = EspeakPhonemizer()
+    with piper_ses._ESPEAK_PHONEMIZER_LOCK:
+        if piper_ses._ESPEAK_PHONEMIZER is None:
+            piper_ses._ESPEAK_PHONEMIZER = EspeakPhonemizer()
+        espeak = piper_ses._ESPEAK_PHONEMIZER
 
     def cevir(parcalar: list[str]) -> list[str]:
         sonuc = []
         for p in parcalar:
-            ham = "".join("".join(c) for c in espeak.phonemize("tr", p))
+            with piper_ses._ESPEAK_PHONEMIZER_LOCK:
+                ham = "".join("".join(c) for c in espeak.phonemize("tr", p))
             # Piper harfleri ayrıştırıyor (ç → c + çengel); modelin sözlüğü birleşik ister.
             ham = unicodedata.normalize("NFC", ham)
             sonuc.append(re.sub(r"[.?!,:;]", "", ham).strip())
