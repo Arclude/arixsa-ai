@@ -170,7 +170,7 @@ Drag the edge of a side panel to resize it, and double-click the edge to reset i
 ends of the bottom bar (`Ctrl+Shift+B`, `Ctrl+Shift+I`) hide and show the panels. The button in the
 corner of the orb hides only the orb. While hidden, it isn't drawn, which saves CPU and battery.
 
-The **info pill** in the top bar shows what Arixsa is connected to (browser, ClickUp, Gmail, MCP servers)
+The **info pill** in the top bar shows what Arixsa is connected to (browser, ClickUp, Gmail, Google Calendar, MCP servers)
 and how many tools it has. Click it for the full list, including which tools ask for confirmation.
 
 Open the **settings** with the gear icon or `Ctrl+,`. Your choices are saved in
@@ -248,7 +248,8 @@ unless they are more than 12 hours old.
 **Web search** uses Claude's own search with the `"claude_code"` and `"anthropic"` providers, and
 Tavily with `"openai"`. To turn off Claude's search, set `[web] arama_etkin = false`.
 
-**ClickUp and Gmail** can be read, but not changed, through the connectors of your Claude account.
+**ClickUp, Gmail and Google Calendar** can be read, but not changed, through the connectors of your Claude account.
+Say "günaydın" for a summary of the day: weather, calendar, mail, tasks and reminders.
 
 ---
 
@@ -281,7 +282,7 @@ overridden by prompt injection. A check in code can't be talked out of.
 
 | Risk | Tools | Confirmation | Fast path |
 |---|---|---|---|
-| low | time, open an app, volume, media, brightness, list windows, read/search/list files, notes, reminders, weather, web search, read ClickUp and Gmail | none | allowed |
+| low | time, open an app, volume, media, brightness, list windows, read/search/list files, notes, reminders, weather, web search, read ClickUp, Gmail and Google Calendar | none | allowed |
 | medium | close an app or window, click and type in the browser | on screen or by voice ("evet") | never |
 | high | install a program, write or delete a file, run a shell command | on screen with the full parameters, or by voice ("onaylıyorum") | never |
 | medium | MCP tools | on screen only | never |
@@ -324,7 +325,7 @@ src/jarvis/   voice engine (Python)
   stt/        speech recognition: faster-whisper, Deepgram
   tts/        voices: Enpe, Canora, Piper, ElevenLabs
   brain/      language model providers, fast path, Turkish numbers and times
-  tools/      desktop, files, shell, notes, web, browser, packages, ClickUp and Gmail
+  tools/      desktop, files, shell, notes, web, browser, packages, ClickUp, Gmail and Google Calendar
   tarayici/   browser extension and its connection
   security/   risk policy, confirmation, wrapping of untrusted content
 masaustu/     window (Rust, iced)

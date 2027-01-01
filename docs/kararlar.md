@@ -1480,3 +1480,27 @@ onay isteyip istemedikleri listelenir. Liste motordan gelir (`tools/dokum.py`), 
 - ClickUp ve Gmail her soruda ayrı bir süreçle bağlanır, sürekli açık bağlantı yoktur. Bu yüzden canlı
   durum yerine son kullanımın sonucu yazar; sınamak için arka planda model çalıştırılmaz.
 - Tarayıcı bağlanınca ya da kopunca, ses hazır olunca ve her cevaptan sonra liste değiştiyse yenilenir.
+
+## K-068 — Google Takvim: yalnızca okuma
+
+`takvim_bak`, K-051'in yolunu kullanır. Açık araçlar: takvim listesi, etkinlik listesi, arama ve ayrıntı.
+
+- Haiku gün farkını yanlış hesapladığı için (K-056) önümüzdeki 15 gün, adı ve tarihiyle yönergeye yazılır.
+- Davet metnini başkası yazabilir: sonuç sarmalanır. Toplantı bağlantısı ve giriş kodunun yazılmaması
+  yalnızca prompttadır.
+- Gerçek hesapta 7 soru 5–11 sn sürdü; boş gün, tatil ve geçmiş toplantı denendi, ekleme isteği reddedildi.
+
+## K-069 — espeak süreçte bir kez başlatılır
+
+Canora ve Piper sesleri aynı espeak kütüphanesini ayrı ayrı başlatıyordu. Canora konuştuktan sonra Piper'a
+geçmek 12 denemenin 7'sinde bozuk fonem ya da çökme verdi; testler de bu yüzden ara sıra kalıyordu. Artık
+Piper'ın nesnesi ve kilidi paylaşılıyor: 12 denemede 0. Varsayılan ses (Enpe) espeak kullanmaz.
+
+## K-070 — Günün özeti tek araçta
+
+"Günaydın" ya da "günün özeti" denince `gunun_ozeti` hava, hatırlatıcılar, takvim, mail ve görevleri AYNI
+ANDA sorar. Ana model araçları kendisi sırayla çağırsaydı süreler toplanırdı.
+
+- Kaynaklardan biri cevap vermezse özet ötekilerle gelir ve hangisine bakılamadığı söylenir.
+- Dış metinler yine tek tek sarmalanır; yeni bir yetki eklenmedi.
+- Gerçek hesaplarla iki denemede cevap 18 ve 19 sn'de tamamlandı; "Bakıyorum" hemen söylenir.

@@ -349,6 +349,8 @@ phrases = [
     # Faz 3 — takvim
     "takvimime bak", "bugün toplantım var mı", "toplantı ekle",
     "yarına randevu ekle", "gündemim ne",
+    # Günün özeti — birkaç kaynağı model birleştirir
+    "günaydın", "günün özeti", "bugün neler var",
     # Faz 4 — web / günlük bilgi
     "hava nasıl", "bugün hava durumu", "haberlere bak", "dolar kaç",
     "euro ne kadar", "internetten araştır", "şunu ara",
