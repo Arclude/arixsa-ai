@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .brain.turkce_zaman import HER_GUN, sonraki_tekrar
 from .logging_setup import sozler
 
 log = logging.getLogger("jarvis.reminders")
@@ -42,6 +43,7 @@ class Hatirlatici:
     mesaj: str
     olusturuldu: str
     bildirildi: bool = False
+    tekrar: str = ""  # tekrar eden günler, "01234" = hafta içi; boş = bir kez
 
     @property
     def zaman(self) -> datetime:
@@ -72,6 +74,8 @@ class HatirlaticiDeposu:
             try:
                 h = Hatirlatici(**k)
                 datetime.fromisoformat(h.ne_zaman)  # doğrula
+                if not set(h.tekrar) <= set(HER_GUN):
+                    raise ValueError(f"geçersiz tekrar: {h.tekrar!r}")
                 out.append(h)
             except (TypeError, ValueError) as exc:
                 log.warning("Bozuk hatırlatıcı kaydı atlandı: %s", exc)
@@ -90,12 +94,13 @@ class HatirlaticiDeposu:
 
     # ----------------------------------------------------------------- #
 
-    def ekle(self, ne_zaman: datetime, mesaj: str) -> Hatirlatici:
+    def ekle(self, ne_zaman: datetime, mesaj: str, tekrar: str = "") -> Hatirlatici:
         h = Hatirlatici(
             kimlik=uuid.uuid4().hex[:8],
             ne_zaman=ne_zaman.isoformat(timespec="seconds"),
             mesaj=mesaj.strip(),
             olusturuldu=datetime.now().isoformat(timespec="seconds"),
+            tekrar=tekrar,
         )
         kayitlar = self._oku()
         kayitlar.append(h)
@@ -121,7 +126,11 @@ class HatirlaticiDeposu:
     def bildirildi_isaretle(self, kimlik: str) -> None:
         kayitlar = self._oku()
         for h in kayitlar:
-            if h.kimlik == kimlik:
+            if h.kimlik != kimlik:
+                continue
+            if h.tekrar:  # kapanmaz, sıradaki güne geçer
+                h.ne_zaman = sonraki_tekrar(h.tekrar, h.zaman).isoformat(timespec="seconds")
+            else:
                 h.bildirildi = True
         # Bildirilmiş ve bir günden eski kayıtları temizle
         esik = datetime.now() - timedelta(days=1)

@@ -356,6 +356,11 @@ phrases = [
     "euro ne kadar", "internetten araştır", "şunu ara",
     # Faz 4 — not / hatırlatıcı
     "not al", "bunu not et", "hatırlat", "bana hatırlatıcı kur",
+    # Hafıza — "hatırlatıcılarım neler"e kaymasın
+    "bunu hatırla", "bunu unutma", "hakkımda ne biliyorsun", "neleri hatırlıyorsun",
+    "hafızanda ne var", "bunu unut",
+    # Ekran
+    "ekranımda ne var", "şu hatada ne yazıyor", "ekrana bak",
     # Dosya işlemleri — riskli, Claude + onay üzerinden gitmeli
     "bu dosyayı sil", "dosyayı taşı", "klasörü sil", "dosyayı yeniden adlandır",
     # Serbest üretim — hızlı yolda karşılığı yok

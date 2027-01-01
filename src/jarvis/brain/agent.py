@@ -30,6 +30,7 @@ from anthropic import (
     RateLimitError,
 )
 
+from .. import hafiza
 from ..config import Config
 from .prompts import sistem_promptu
 
@@ -107,7 +108,7 @@ class Brain:
         p: dict[str, Any] = {
             "model": self._cfg.brain.model,
             "max_tokens": self._cfg.brain.max_tokens,
-            "system": self._sistem,
+            "system": f"{self._sistem}\n{hafiza.metin()}".rstrip(),
             "messages": mesajlar,
             "tools": self._tools,
             # Adaptive thinking: KAPATILMAZ (K-004). Hız effort ile ayarlanır.

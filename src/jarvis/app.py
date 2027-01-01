@@ -34,12 +34,24 @@ from .logging_setup import ILK_SES, KONUSMA_SONU, TurnTimer, sozler, stage
 from .mcp_istemci import McpYoneticisi
 from .olaylar import Asama, Cevap, Kaynak, Olay, OlayVeriyolu
 from .reminders import HatirlaticiDeposu, HatirlaticiServisi
+from .security import istek
 from .security.confirm import KDialogOnaylayici, SesliOnaylayici
 from .security.policy import Politika, politika_ayarla
 from .stt import stt_akisi, stt_hazirla
 
 # Bu importlar araçları kayıt defterine yazar — kaldırma.
-from .tools import desktop, files, hesap, notes, paket, shell, tarayici, web  # noqa: F401
+from .tools import (  # noqa: F401
+    desktop,
+    ekran,
+    files,
+    hafiza,
+    hesap,
+    notes,
+    paket,
+    shell,
+    tarayici,
+    web,
+)
 from .tools.dokum import dokum
 from .tools.registry import araclari_al, ozet
 from .tts import TtsError, tts_olustur
@@ -547,6 +559,7 @@ class Jarvis:
         anahtar yoksa `BrainError` fırlatır (arayüz bunu kullanıcıya gösterir).
         """
         assert self._router is not None
+        istek.duyuldu(metin)
         with stage("router") as s:
             yon = await self._router.yonlendir(metin)
             s["yol"] = "hızlı" if yon.hizli_yol else "claude"

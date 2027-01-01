@@ -1504,3 +1504,34 @@ ANDA sorar. Ana model araçları kendisi sırayla çağırsaydı süreler toplan
 - Kaynaklardan biri cevap vermezse özet ötekilerle gelir ve hangisine bakılamadığı söylenir.
 - Dış metinler yine tek tek sarmalanır; yeni bir yetki eklenmedi.
 - Gerçek hesaplarla iki denemede cevap 18 ve 19 sn'de tamamlandı; "Bakıyorum" hemen söylenir.
+
+## K-071 — Kalıcı hafıza yalnızca istenince yazılır
+
+"Bunu hatırla" denince `hatirla` bir cümleyi `~/.local/share/jarvis/hafiza.json` dosyasına (0600) yazar.
+"Hakkımda ne biliyorsun" okur, "unut" siler. En çok 60 kayıt, kayıt başına 300 karakter.
+
+- Sohbetten kendiliğinden kayıt çıkarılmaz: yanlış duyulan cümle kalıcı olurdu.
+- Onay sorulmaz ama isteği KOD da arar (`security/istek.py`): kullanıcının son üç sözünde "hatırla",
+  "unutma" gibi bir ifade yoksa araç reddeder; okunan bir sayfa ya da mail tek başına kayıt ekletemez.
+- Claude sürecine komut satırıyla değil mesajla gider (`ps` ile görünmesin), yalnızca değişince yinelenir.
+- Hafızanın tamamı seçili modele gider; yedek devredeyse Google'a da. Parola yazılmaması yalnızca prompttadır.
+
+## K-072 — Ekranı görme
+
+`ekrani_gor`, kullanıcı ekranındaki bir şeyi sorunca Spectacle ile tek görüntü alır ve araçsız, kısa
+ömürlü bir `claude -p` sürecine okutur. Ana beyne yalnızca sarmalanmış metin döner.
+
+- K-071'deki istek denetimi burada da var. Denetim sözcük arar: "bak" ya da "oku" geçen başka bir
+  istekte de geçer, orada karar modelindir.
+- Görüntü 0700 geçici dizinde durur, okununca silinir. Anthropic'e gider; yedek modele yalnızca metni gider.
+- Öndeki pencere varsayılan: bütün ekran gereksiz şey gösteriyor.
+- Yalnızca KDE (Spectacle) ve Claude Code girişiyle çalışır.
+
+## K-073 — Tekrarlayan hatırlatıcılar
+
+"Her sabah dokuzda", "hafta içi", "her pazartesi ve perşembe" kurulabilir. Günler kayıtta `tekrar` alanında
+durur; bildirilince kayıt kapanmaz, sıradaki güne geçer. Bilgisayar kapalıyken birikenler tek kez söylenir.
+
+- Aylık ya da "iki saatte bir" desteklenmez ve açıkça reddedilir; tek seferlik kurmak sessizce yanlış olurdu.
+- Saat söylenmezse uydurulmaz, sorulur.
+- Aynı yerde iki eski hata düzeldi: "cuma üçte" günü yok sayıyordu, "on beşte" 05:00'e kuruyordu.

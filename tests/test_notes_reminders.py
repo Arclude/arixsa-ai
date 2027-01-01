@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from jarvis.brain.turkce_zaman import cozumle, insan_okunur
+from jarvis.brain.turkce_zaman import cozumle, insan_okunur, sonraki_tekrar, tekrar_coz
 from jarvis.reminders import HatirlaticiDeposu, HatirlaticiServisi
 from jarvis.security.confirm import OtomatikRet
 from jarvis.security.policy import Politika, politika_ayarla
@@ -44,6 +44,16 @@ SIMDI = datetime(2026, 7, 26, 14, 30, 0)  # Pazar 14:30
         ("saat üçte", "2026-07-27 03:00"),
         ("öğlen", "2026-07-27 12:00"),
         ("bir hafta sonra", "2026-08-02 14:30"),
+        ("cuma günü 15:00", "2026-07-31 15:00"),
+        ("cuma saat on beşte", "2026-07-31 15:00"),
+        ("yarın on birde", "2026-07-27 11:00"),
+        ("yirmi ikide", "2026-07-26 22:00"),
+        ("yarın onda", "2026-07-27 10:00"),
+        ("cumartesi sabah", "2026-08-01 08:00"),
+        ("pazar 16:00", "2026-07-26 16:00"),
+        ("pazar 10:00", "2026-08-02 10:00"),
+        ("haftaya salı 10:00", "2026-07-28 10:00"),
+        ("haftaya 10:00", "2026-08-02 10:00"),
     ],
 )
 def test_zaman_cozumleme(ifade: str, beklenen: str) -> None:
@@ -285,3 +295,63 @@ async def test_gecersiz_numara_iptali(not_ortami) -> None:
     await notes.hatirlatici_kur.call({"ne_zaman": "1 saat sonra", "mesaj": "a"})
     sonuc = await notes.hatirlatici_iptal.call({"numara": 99})
     assert "arasında bir numara" in sonuc
+
+
+# --------------------------------------------------------------------------- #
+# Tekrarlayan hatırlatıcılar (K-073)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("ifade", "beklenen"),
+    [
+        ("her gün 09:00", "0123456"), ("her sabah dokuzda", "0123456"),
+        ("hafta içi 18:00", "01234"), ("her hafta sonu onda", "56"),
+        ("hafta sonları 10:00", "56"), ("her pazartesi", "0"),
+        ("her pazartesi ve perşembe 10:00", "03"), ("cumaları 17:00", "4"),
+        ("her cumartesi 11:00", "5"), ("her hafta cuma 10:00", "4"),
+        ("yarın sabah", ""), ("cuma 15:00", ""), ("on dakika sonra", ""), ("saat birde", ""),
+    ],
+)
+def test_tekrar_cozumleme(ifade, beklenen) -> None:
+    assert tekrar_coz(ifade) == beklenen
+
+
+@pytest.mark.parametrize(
+    "ifade", ["her ayın birinde", "iki saatte bir", "her saat", "üç günde bir", "her hafta"]
+)
+def test_desteklenmeyen_tekrar_tek_seferlik_sayilmaz(ifade) -> None:
+    with pytest.raises(ValueError):
+        tekrar_coz(ifade)
+
+
+def test_sonraki_tekrar_gecmis_saati_atlar() -> None:
+    sabah = SIMDI.replace(hour=9, minute=0)
+    assert sonraki_tekrar("0123456", sabah, SIMDI) == datetime(2026, 7, 27, 9)
+    assert sonraki_tekrar("6", sabah, SIMDI) == datetime(2026, 8, 2, 9)
+
+
+async def test_tekrarlayan_bildirilince_siradaki_gune_gecer(tmp_path) -> None:
+    depo = HatirlaticiDeposu(yol=tmp_path / "h.json")
+    soylenen: list[str] = []
+
+    async def soyle(m: str) -> None:
+        soylenen.append(m)
+
+    depo.ekle(datetime.now() - timedelta(minutes=5), "ilaç", "0123456")
+    depo.ekle(datetime.now() - timedelta(days=3), "eski", "0123456")
+    await HatirlaticiServisi(depo, soyle)._kacirilmislari_bildir()  # noqa: SLF001
+    assert len(soylenen) == 1 and "ilaç" in soylenen[0]
+    kalan = depo.bekleyenler()
+    assert {h.mesaj for h in kalan} == {"ilaç", "eski"}
+    assert all(datetime.now() < h.zaman <= datetime.now() + timedelta(days=1) for h in kalan)
+
+
+async def test_tekrarlayan_kurulur_listelenir_iptal_edilir(not_ortami) -> None:
+    cevap = await notes.hatirlatici_kur.func(ne_zaman="hafta içi sabah dokuzda", mesaj="ilaç")
+    assert "hafta içi her gün saat 09:00" in cevap
+    assert "hafta içi her gün saat 09:00: ilaç" in await notes.hatirlaticilari_listele.func()
+    assert "İptal" in await notes.hatirlatici_iptal.func(numara=1)
+    for ifade in ("her ay 10:00", "her gün"):
+        await notes.hatirlatici_kur.func(ne_zaman=ifade, mesaj="x")
+    assert "yok" in await notes.hatirlaticilari_listele.func()

@@ -251,6 +251,15 @@ Tavily with `"openai"`. To turn off Claude's search, set `[web] arama_etkin = fa
 **ClickUp, Gmail and Google Calendar** can be read, but not changed, through the connectors of your Claude account.
 Say "günaydın" for a summary of the day: weather, calendar, mail, tasks and reminders.
 
+**Memory** holds only what you ask it to remember ("bunu hatırla"). It is kept in
+`~/.local/share/jarvis/hafiza.json` and sent to the selected model with your requests. Say
+"hakkımda ne biliyorsun" to hear it and "unut" to delete an entry.
+
+**Screen:** ask "ekranımdaki hatada ne yazıyor" and Arixsa takes one screenshot, sends it to Claude to be
+read, and deletes it. Needs Spectacle (KDE) and a Claude Code login.
+
+**Reminders** can repeat daily or on chosen weekdays: "her sabah dokuzda ilacımı hatırlat".
+
 ---
 
 ## Browser

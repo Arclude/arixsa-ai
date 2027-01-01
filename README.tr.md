@@ -203,6 +203,12 @@ journalctl --user -u arixsa -f      # günlük
 "Yarın toplantım var mı" takvime bakar; "günaydın" hava, takvim, mail, görev ve hatırlatıcıları
 birlikte özetler. Bu ikisi dil modeliyle çalışır; ilki on, özet yirmi saniye kadar sürer.
 
+- **Hafıza:** "Kahveyi sade içerim, bunu hatırla." Yalnızca istediğini `~/.local/share/jarvis/hafiza.json`
+  dosyasına yazar ve isteklerinle birlikte seçili modele gönderir. "Hakkımda ne biliyorsun" okur, "unut" siler.
+- **Ekran:** "Ekranımdaki hatada ne yazıyor?" Tek görüntü alır, okuması için Claude'a gönderir, siler.
+  Spectacle (KDE) ve Claude Code girişi ister.
+- **Tekrarlayan hatırlatıcı:** "Her sabah dokuzda ilacımı hatırlat", "hafta içi", "her pazartesi".
+
 Yukarıdaki komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
 
 ```bash

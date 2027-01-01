@@ -30,6 +30,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .. import hafiza
 from ..config import Config
 from . import arac_koprusu
 from .agent import BrainError
@@ -132,6 +133,7 @@ class ClaudeCodeBrain:
         self._gecmis: list[dict] = []
         # Geçmişin kaç mesajını AÇIK OLAN süreç biliyor; kalanı ilk mesajla gider.
         self._gorulen = 0
+        self._bilinen_hafiza = ""  # açık olan sürece en son verilen hafıza
         self._tur_sayisi = 0
         self._arac_calisti = False
         self._limit_bitis = 0.0
@@ -187,6 +189,7 @@ class ClaudeCodeBrain:
                 self._dizin = Path(tempfile.mkdtemp(prefix="arixsa-"))
                 await self._sunucu.baslat(self._dizin / "arac.sock")
             self._gorulen = 0
+            self._bilinen_hafiza = ""
             self._tur_sayisi = 0
             try:
                 surec = await asyncio.create_subprocess_exec(
@@ -276,6 +279,16 @@ class ClaudeCodeBrain:
         self._gorulen = max(0, self._gorulen - fazla)
 
     def _mesaj(self, metin: str) -> str:
+        """Hafıza da sohbet gibi mesajla gider: komut satırında `ps` ile görünürdü."""
+        metin = self._gecmisle(metin)
+        guncel = hafiza.metin()
+        if guncel == self._bilinen_hafiza:
+            return metin
+        self._bilinen_hafiza = guncel
+        blok = guncel or "<hafiza>\nHafıza artık boş.\n</hafiza>"
+        return f"{blok}\nBu liste öncekinin yerine geçer.\n\n{metin}"
+
+    def _gecmisle(self, metin: str) -> str:
         gorulmemis = self._gecmis[self._gorulen:]
         if not gorulmemis:
             return metin
