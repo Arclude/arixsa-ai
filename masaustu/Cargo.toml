@@ -1,6 +1,6 @@
 [package]
 name = "arixsa-masaustu"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Arixsa masaüstü: terminaller, ajanlar ve sesli asistan"
 license = "GPL-3.0-only"
