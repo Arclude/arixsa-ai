@@ -1480,3 +1480,76 @@ onay isteyip istemedikleri listelenir. Liste motordan gelir (`tools/dokum.py`), 
 - ClickUp ve Gmail her soruda ayrı bir süreçle bağlanır, sürekli açık bağlantı yoktur. Bu yüzden canlı
   durum yerine son kullanımın sonucu yazar; sınamak için arka planda model çalıştırılmaz.
 - Tarayıcı bağlanınca ya da kopunca, ses hazır olunca ve her cevaptan sonra liste değiştiyse yenilenir.
+
+## K-068 — Google Takvim: yalnızca okuma
+
+`takvim_bak`, K-051'in yolunu kullanır. Açık araçlar: takvim listesi, etkinlik listesi, arama ve ayrıntı.
+
+- Haiku gün farkını yanlış hesapladığı için (K-056) önümüzdeki 15 gün, adı ve tarihiyle yönergeye yazılır.
+- Davet metnini başkası yazabilir: sonuç sarmalanır. Toplantı bağlantısı ve giriş kodunun yazılmaması
+  yalnızca prompttadır.
+- Gerçek hesapta 7 soru 5–11 sn sürdü; boş gün, tatil ve geçmiş toplantı denendi, ekleme isteği reddedildi.
+
+## K-069 — espeak süreçte bir kez başlatılır
+
+Canora ve Piper sesleri aynı espeak kütüphanesini ayrı ayrı başlatıyordu. Canora konuştuktan sonra Piper'a
+geçmek 12 denemenin 7'sinde bozuk fonem ya da çökme verdi; testler de bu yüzden ara sıra kalıyordu. Artık
+Piper'ın nesnesi ve kilidi paylaşılıyor: 12 denemede 0. Varsayılan ses (Enpe) espeak kullanmaz.
+
+## K-070 — Günün özeti tek araçta
+
+"Günaydın" ya da "günün özeti" denince `gunun_ozeti` hava, hatırlatıcılar, takvim, mail ve görevleri AYNI
+ANDA sorar. Ana model araçları kendisi sırayla çağırsaydı süreler toplanırdı.
+
+- Kaynaklardan biri cevap vermezse özet ötekilerle gelir ve hangisine bakılamadığı söylenir.
+- Dış metinler yine tek tek sarmalanır; yeni bir yetki eklenmedi.
+- Gerçek hesaplarla iki denemede cevap 18 ve 19 sn'de tamamlandı; "Bakıyorum" hemen söylenir.
+
+## K-071 — Kalıcı hafıza yalnızca istenince yazılır
+
+"Bunu hatırla" denince `hatirla` bir cümleyi `~/.local/share/jarvis/hafiza.json` dosyasına (0600) yazar.
+"Hakkımda ne biliyorsun" okur, "unut" siler. En çok 60 kayıt, kayıt başına 300 karakter.
+
+- Sohbetten kendiliğinden kayıt çıkarılmaz: yanlış duyulan cümle kalıcı olurdu.
+- Onay sorulmaz ama isteği KOD da arar (`security/istek.py`): kullanıcının son üç sözünde "hatırla",
+  "unutma" gibi bir ifade yoksa araç reddeder; okunan bir sayfa ya da mail tek başına kayıt ekletemez.
+- Claude sürecine komut satırıyla değil mesajla gider (`ps` ile görünmesin), yalnızca değişince yinelenir.
+- Hafızanın tamamı seçili modele gider; yedek devredeyse Google'a da. Parola yazılmaması yalnızca prompttadır.
+
+## K-072 — Ekranı görme
+
+`ekrani_gor`, kullanıcı ekranındaki bir şeyi sorunca Spectacle ile tek görüntü alır ve araçsız, kısa
+ömürlü bir `claude -p` sürecine okutur. Ana beyne yalnızca sarmalanmış metin döner.
+
+- K-071'deki istek denetimi burada da var. Denetim sözcük arar: "bak" ya da "oku" geçen başka bir
+  istekte de geçer, orada karar modelindir.
+- Görüntü 0700 geçici dizinde durur, okununca silinir. Anthropic'e gider; yedek modele yalnızca metni gider.
+- Öndeki pencere varsayılan: bütün ekran gereksiz şey gösteriyor.
+- Yalnızca KDE (Spectacle) ve Claude Code girişiyle çalışır.
+
+## K-073 — Tekrarlayan hatırlatıcılar
+
+"Her sabah dokuzda", "hafta içi", "her pazartesi ve perşembe" kurulabilir. Günler kayıtta `tekrar` alanında
+durur; bildirilince kayıt kapanmaz, sıradaki güne geçer. Bilgisayar kapalıyken birikenler tek kez söylenir.
+
+- Aylık ya da "iki saatte bir" desteklenmez ve açıkça reddedilir; tek seferlik kurmak sessizce yanlış olurdu.
+- Saat söylenmezse uydurulmaz, sorulur.
+- Aynı yerde iki eski hata düzeldi: "cuma üçte" günü yok sayıyordu, "on beşte" 05:00'e kuruyordu.
+
+## K-074 — Sesle terminale yazma
+
+"Klod'a testleri çalıştırmasını söyle" denince `terminale_yaz`, Arixsa penceresindeki Claude Code'a isteği
+yapıştırır ve 200 ms sonra Enter'a basar. Motor pencereye mevcut soketten sorar (`terminal` iletisi).
+
+- Terminale yazmak komut çalıştırmaktır. Onaysız olması için hedef Claude Code olmalı ve metnin her sözcüğünü
+  kullanıcı son üç sözünde söylemiş olmalı; bunu kod denetler (`kendi_sozu`). Okunan bir sayfa ya da mail
+  modele başka bir şey yazdırmaya kalkarsa onay sorulur.
+- Modelin eklediği sözler, `/` ve `!` komutları, kabuk, öteki programlar: hep onaylı.
+- Claude izin ya da cevap bekliyorsa hiç yazılmaz: gönderilen Enter o izni verirdi. Pencere hem bunu hem
+  programın değişmediğini Enter'dan hemen önce yeniden denetler.
+- Birden çok pencere açıksa en son öne gelen kullanılır. Yalnızca Arixsa'nın kendi terminalleri görülür.
+- Ses tanıma "Claude'a"yı "kolda", "koda" diye duyuyordu. Örnek cümleye "Claude'a yaz." eklenince yapay sesle
+  3/24 → 15/24 (öteki komutlar 22/28, değişmedi). Kalan biçimler, ardından "söyle", "yaz", "sor" gelirse
+  kodda düzeltilir. Yapay sesle bütün zincirde 12 cümlenin 12'si terminale ulaştı; 1'i onay istedi, 1'i
+  ("Konuda" diye duyulan, sonradan düzeltildi) öteki terminale gitti. Gerçek mikrofonla ölçülmedi.
+- Bilinen sınır: kutuda yarım kalmış bir yazı varsa yeni metin onun sonuna eklenip birlikte gönderilir.

@@ -113,6 +113,22 @@ async def test_ses_pencereden_degisir_suren_tur_eski_hizla_biter(tmp_path, monke
     assert j._ses_hizi() == 24000 and not j._tts.kapandi  # eski ses çalışmayı sürdürür
 
 
+def test_espeak_piper_ile_paylasilir(monkeypatch) -> None:
+    """İkinci başlatma süreci çökertiyordu (K-069)."""
+    from piper import voice
+    from piper.phonemize_espeak import EspeakPhonemizer
+
+    # Paylaşılan nesne geri alınmaz: boşaltmak sonraki testte ikinci başlatma demektir.
+    ilk = canora._fonemlestirici()
+    assert isinstance(voice._ESPEAK_PHONEMIZER, EspeakPhonemizer)
+
+    def ikinci(*_):
+        raise AssertionError("espeak ikinci kez başlatıldı")
+
+    monkeypatch.setattr(EspeakPhonemizer, "__init__", ikinci)
+    assert canora._fonemlestirici()(["çağrı"]) == ilk(["çağrı"]) != [""]
+
+
 @pytest.mark.skipif(
     bool(canora.eksik_dosyalar(load_config().tts.canora_yolu)), reason="Canora indirilmemiş"
 )

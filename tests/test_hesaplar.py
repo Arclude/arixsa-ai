@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+from datetime import datetime
 
 import pytest
 
 from jarvis.brain import hesaplar
+from jarvis.security.confirm import OtomatikRet
+from jarvis.security.policy import Politika, politika_ayarla
+from jarvis.tools import hesap
 
 _OKU = "mcp__claude_ai_ClickUp__clickup_get_task"
 _SIL = "mcp__claude_ai_ClickUp__clickup_delete_task"
@@ -71,6 +76,12 @@ def test_izin_listesinde_yazan_arac_yok() -> None:
             assert not any(y in a.rsplit("__", 1)[1].split("_") for y in yazan), a
 
 
+def test_takvim_gunleri_yonergede_hazir() -> None:
+    metin = hesaplar._yonerge("Google Takvim", datetime(2026, 12, 31, 23, 50))
+    assert "bugün Perşembe 2026-12-31, yarın Cuma 2027-01-01, Cumartesi 2027-01-02" in metin
+    assert "{" not in metin
+
+
 def test_soru_secenek_sayilmaz() -> None:
     argv = hesaplar._argumanlar("ClickUp", "--allowedTools Bash", {_SIL, _OKU})
     assert argv[-2:] == ["--", "--allowedTools Bash"]
@@ -88,3 +99,27 @@ async def test_clickup_sorusunda_mail_araclari_kapali(sahte) -> None:
     komut = sahte([_OKU, *hesaplar._OKUMA["Gmail"]], uyar=False)
     with pytest.raises(hesaplar.HesapHatasi):
         await hesaplar.hesaba_sor("ClickUp", "x", komut=komut)
+
+
+async def test_gunun_ozeti_ayni_anda_sorar_biri_bozulunca_kalani_gelir(monkeypatch) -> None:
+    hepsi = asyncio.Barrier(3)  # sırayla sorulsaydı burada takılırdı
+
+    async def sor(servis, soru):
+        await asyncio.wait_for(hepsi.wait(), 5)
+        if servis == "Gmail":
+            raise hesaplar.HesapHatasi("ulaşılamıyor")
+        if servis == "ClickUp":
+            raise RuntimeError("beklenmedik")
+        return "saat onda toplantı"
+
+    async def hava(*_):
+        return "güneşli"
+
+    monkeypatch.setattr(hesap, "hesaba_sor", sor)
+    monkeypatch.setattr(hesap.hava_durumu, "func", hava)
+    monkeypatch.setattr(hesap.hatirlaticilari_listele, "func", hava)
+    politika_ayarla(Politika(OtomatikRet()))  # düşük riskli: onaysız çalışmalı
+    sonuc = await hesap.gunun_ozeti.func()
+    assert "Hava: güneşli" in sonuc and "saat onda toplantı" in sonuc
+    assert "Bakılamadı: ulaşılamıyor" in sonuc and "ClickUp: Bakılamadı." in sonuc
+    assert "<guvenilmeyen_icerik" in sonuc

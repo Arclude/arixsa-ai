@@ -20,7 +20,16 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..brain.turkce_zaman import AYLAR, GUNLER, cozumle, insan_okunur
+from ..brain.turkce_zaman import (
+    AYLAR,
+    GUNLER,
+    cozumle,
+    insan_okunur,
+    saati_var_mi,
+    sonraki_tekrar,
+    tekrar_coz,
+    tekrar_okunur,
+)
 from ..config import load_config
 from ..logging_setup import sozler
 from ..reminders import HatirlaticiDeposu
@@ -168,16 +177,25 @@ async def not_ara(desen: str) -> str:
     ornekler=["on dakika sonra hatırlat", "yarın sabah dokuzda hatırlat"],
 )
 async def hatirlatici_kur(ne_zaman: str, mesaj: str) -> str:
-    """Belirtilen zamanda sesli hatırlatma kurar.
+    """Belirtilen zamanda sesli hatırlatma kurar; bir kez ya da her gün/hafta tekrarlı.
 
     Args:
         ne_zaman: Türkçe zaman ifadesi — "on dakika sonra", "yarın sabah",
-            "akşam sekizde", "15:30" gibi.
+            "akşam sekizde", "15:30" gibi. Tekrarlı: "her sabah dokuzda", "hafta içi
+            18:00", "her pazartesi ve perşembe 10:00". Kullanıcının sözünü aynen yaz.
         mesaj: Hatırlatılacak metin.
     """
     mesaj = mesaj.strip()
     if not mesaj:
         return "Neyi hatırlatmamı istediğini söylemedin."
+
+    try:
+        tekrar = tekrar_coz(ne_zaman)
+    except ValueError:
+        return "Yalnızca her gün ya da haftanın belli günleri tekrarlayabilirim; kurmadım."
+    # Tekrarda saat şart: söylenmezse uydurmak yerine sorulur.
+    if tekrar and not saati_var_mi(ne_zaman):
+        return "Saat kaçta tekrarlayacağını söylemedin; kullanıcıya sor."
 
     hedef = cozumle(ne_zaman)
     if hedef is None:
@@ -189,6 +207,11 @@ async def hatirlatici_kur(ne_zaman: str, mesaj: str) -> str:
     depo = _depo()
     if len(depo.bekleyenler()) >= _AZAMI_HATIRLATICI:
         return "Çok fazla bekleyen hatırlatıcı var, önce bazılarını iptal et."
+
+    if tekrar:
+        hedef = sonraki_tekrar(tekrar, hedef)
+        depo.ekle(hedef, mesaj, tekrar)
+        return f"Tamam, {tekrar_okunur(tekrar, hedef)} hatırlatacağım. İlki {insan_okunur(hedef)}."
 
     depo.ekle(hedef, mesaj)
     return f"Tamam, {insan_okunur(hedef)} hatırlatacağım."
@@ -202,7 +225,8 @@ async def hatirlaticilari_listele() -> str:
         return "Bekleyen hatırlatıcın yok."
 
     satirlar = [
-        f"{i}. {insan_okunur(h.zaman)}: {h.mesaj}"
+        f"{i}. {tekrar_okunur(h.tekrar, h.zaman) if h.tekrar else insan_okunur(h.zaman)}"
+        f": {h.mesaj}"
         for i, h in enumerate(bekleyen[:10], start=1)
     ]
     bas = f"{len(bekleyen)} hatırlatıcın var. " if len(bekleyen) > 1 else ""

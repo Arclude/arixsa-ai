@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 
+from .. import hafiza
 from ..config import Config
 from ..logging_setup import sozler
 
@@ -178,10 +179,11 @@ class OpenAIUyumluBrain:
     # ----------------------------------------------------------------- #
 
     def _govde(self, mesajlar: list[dict]) -> dict:
+        sistem = f"{self._sistem}\n{su_an()}\n{hafiza.metin()}".rstrip()
         govde: dict[str, Any] = {
             "model": self._cfg.brain.model,
             "messages": [
-                {"role": "system", "content": f"{self._sistem}\n{su_an()}"},
+                {"role": "system", "content": sistem},
                 *mesajlar,
             ],
             "max_tokens": self._cfg.brain.max_tokens,

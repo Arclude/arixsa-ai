@@ -332,10 +332,15 @@ class RouterCfg(BaseModel):
 class NotlarCfg(BaseModel):
     dizin: str = "~/Belgeler/jarvis-notlar"
     hatirlatici_dosyasi: str = "~/.local/share/jarvis/hatirlaticilar.json"
+    hafiza_dosyasi: str = "~/.local/share/jarvis/hafiza.json"
 
     @property
     def dizin_yolu(self) -> Path:
         return _expand(self.dizin)
+
+    @property
+    def hafiza_yolu(self) -> Path:
+        return _expand(self.hafiza_dosyasi)
 
     @property
     def hatirlatici_yolu(self) -> Path:

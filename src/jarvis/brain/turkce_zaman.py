@@ -104,8 +104,8 @@ def _saati_bul(metin: str) -> tuple[int, int] | None:
         # Tek kelime: "beşte"
         aday = _eki_at(kel)
         s = sayiya_cevir(aday)
-        # İki kelimeli sayı: "on birde" → "on" + "birde"
-        if s is None and i > 0:
+        # İki kelimeli sayı: "on beşte" → "on" + "beşte"; yoksa 15 yerine 5 olurdu.
+        if i > 0 and kelimeler[i - 1] in ("on", "yirmi"):
             s = sayiya_cevir(f"{kelimeler[i - 1]} {aday}")
         if s is not None and 0 <= s <= 23:
             return s, 0
@@ -118,6 +118,73 @@ def _vakti_bul(metin: str) -> tuple[int, int] | None:
         if ad in metin:
             return _ADLI_VAKIT[ad]
     return None
+
+
+_HAFTA_GUNU = re.compile(
+    r"\b(pazartesi|salı|çarşamba|perşembe|cumartesi|cuma|pazar)(ler|lar)?(i|ı|ye|ya|yi|yı|a|nı)?\b"
+)
+_TEKRAR_VAKIT = re.compile(r"\bher (gün|sabah|öğle|ikindi|akşam|gece)")
+_TEKRAR_OLABILIR = re.compile(r"\bher\b|\b(dakikada|saatte|günde|haftada|ayda|yılda) bir\b")
+HER_GUN = "0123456"
+
+
+def _hafta_gunleri(m: str) -> list[int]:
+    adlar = [g.lower() for g in GUNLER]
+    return [adlar.index(e[1]) for e in _HAFTA_GUNU.finditer(m)]
+
+
+def tekrar_coz(metin: str) -> str:
+    """Tekrar eden günler, pazartesi 0 olmak üzere: "her pazartesi" → "0".
+
+    Tek seferlikse "". Tekrar istenip günlere çevrilemiyorsa ("her ay", "iki saatte
+    bir") ValueError: tek seferlik kurmak sessizce yanlış olurdu.
+    """
+    m = metin.strip().lower()
+    her = re.search(r"\bher\b", m) is not None
+    if re.search(r"\bhafta ?içi", m):
+        return "01234"
+    if re.search(r"\bhafta ?son(ları|u her)", m) or (her and re.search(r"\bhafta ?sonu", m)):
+        return "56"
+    if re.search(r"(günde|haftada|ayda|yılda) bir\b|\bher (ay|yıl)", m):
+        raise ValueError("desteklenmeyen tekrar")
+    gunler = _hafta_gunleri(m)
+    cogul = any(e[2] for e in _HAFTA_GUNU.finditer(m))
+    if gunler and (her or cogul):
+        return "".join(str(g) for g in sorted(set(gunler)))
+    if _TEKRAR_VAKIT.search(m):
+        return HER_GUN
+    if _TEKRAR_OLABILIR.search(m):
+        raise ValueError("desteklenmeyen tekrar")
+    return ""
+
+
+def saati_var_mi(metin: str) -> bool:
+    m = metin.strip().lower()
+    return _saati_bul(m) is not None or _vakti_bul(m) is not None
+
+
+def sonraki_tekrar(tekrar: str, saat: datetime, simdi: datetime | None = None) -> datetime:
+    """`saat`in saatiyle, `simdi`den sonraki ilk uygun gün."""
+    simdi = simdi or datetime.now()
+    for i in range(8):
+        aday = (simdi + timedelta(days=i)).replace(
+            hour=saat.hour, minute=saat.minute, second=0, microsecond=0
+        )
+        if aday > simdi and str(aday.weekday()) in tekrar:
+            return aday
+    raise ValueError(f"geçersiz tekrar: {tekrar!r}")
+
+
+def tekrar_okunur(tekrar: str, saat: datetime) -> str:
+    if tekrar == HER_GUN:
+        gunler = "her gün"
+    elif tekrar == "01234":
+        gunler = "hafta içi her gün"
+    elif tekrar == "56":
+        gunler = "hafta sonları"
+    else:
+        gunler = "her " + " ve ".join(GUNLER[int(g)] for g in tekrar)
+    return f"{gunler} saat {saat:%H:%M}"
 
 
 def cozumle(metin: str, simdi: datetime | None = None) -> datetime | None:
@@ -148,6 +215,16 @@ def cozumle(metin: str, simdi: datetime | None = None) -> datetime | None:
             gun_kaydirma = _GUN_KAYDIRMA[ad]
             break
 
+    # "cuma üçte" → gelecek ilk cuma; "haftaya cuma" → gelecek haftanın cuması
+    haftaya = re.search(r"\bhaftaya\b", m) is not None
+    hafta_gunu = _hafta_gunleri(m)
+    if gun_kaydirma is None and hafta_gunu:
+        gun_kaydirma = (hafta_gunu[0] - simdi.weekday()) % 7
+        if haftaya:
+            gun_kaydirma = 7 - simdi.weekday() + hafta_gunu[0]
+    elif haftaya:
+        gun_kaydirma = (gun_kaydirma or 0) + 7
+
     saat_dk = _saati_bul(m)
     vakit = _vakti_bul(m)
 
@@ -168,6 +245,8 @@ def cozumle(metin: str, simdi: datetime | None = None) -> datetime | None:
 
     if gun_kaydirma is not None:
         hedef += timedelta(days=gun_kaydirma)
+        if hafta_gunu and hedef <= simdi:  # bugün cuma ama saat geçmiş
+            hedef += timedelta(days=7)
     elif hedef <= simdi:
         # Geçmiş bir saat verildi ("saat üçte" ama saat beş) → yarını kastediyor
         hedef += timedelta(days=1)

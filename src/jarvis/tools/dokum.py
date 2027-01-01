@@ -14,13 +14,16 @@ from .registry import KAYIT
 
 _BOLUM = {
     "desktop": "Bilgisayar",
+    "ekran": "Bilgisayar",
     "files": "Dosyalar",
     "notes": "Notlar ve hatırlatıcılar",
+    "hafiza": "Hafıza",
     "web": "Bilgi",
     "tarayici": "Tarayıcı",
     "hesap": "Hesaplar",
     "paket": "Sistem",
     "shell": "Sistem",
+    "terminal": "Terminaller",
 }
 _AZAMI = 160
 

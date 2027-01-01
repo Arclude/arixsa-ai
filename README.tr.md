@@ -16,7 +16,7 @@ olarak kaldı — bkz. docs/kararlar.md K-035.)
 
 **Durum:** Faz 1, 2, 4 ve masaüstü arayüzü tamamlandı — sesli döngü, hızlı yol
 yönlendirici, 19 araç, güvenlik motoru, web arama, notlar, hatırlatıcılar ve
-terminalli Rust penceresi (`masaustu/`). Faz 3 (mail/takvim) ertelendi.
+terminalli Rust penceresi (`masaustu/`). Mail, takvim ve ClickUp yalnızca okunur.
 
 Ölçülen: sık komutların **%67'si LLM'e hiç gitmiyor** (27 komutluk sette
 27/27 doğru, 0 yanlış araç çağrısı).
@@ -156,7 +156,7 @@ Yan panelleri kenarından sürükleyerek boyutlandırabilirsin; kenara çift tı
 çubuğun iki ucundaki düğmeler (`Ctrl+Shift+B`, `Ctrl+Shift+I`) panelleri açıp kapatır. Kürenin
 köşesindeki düğme yalnızca küreyi gizler; gizliyken çizilmediği için işlemciyi ve pili yormaz.
 
-Üst şeritteki **bilgi düğmesi** Arixsa'nın nelere bağlı olduğunu (tarayıcı, ClickUp, Gmail, MCP
+Üst şeritteki **bilgi düğmesi** Arixsa'nın nelere bağlı olduğunu (tarayıcı, ClickUp, Gmail, Google Takvim, MCP
 sunucuları) ve kaç aracı olduğunu gösterir. Tıklayınca bütün araçlar ve hangilerinin onay istediği açılır.
 
 **Ayarlar** alttaki dişliden ya da `Ctrl+,` ile açılır: dinleme hassasiyeti, ses, model, yedek, günlük.
@@ -200,7 +200,19 @@ journalctl --user -u arixsa -f      # günlük
 > "Hey Arixsa, kargo şifresini not al"
 > "Hey Arixsa, Spotify'da müziği başlat"
 
-Bu komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
+"Yarın toplantım var mı" takvime bakar; "günaydın" hava, takvim, mail, görev ve hatırlatıcıları
+birlikte özetler. Bu ikisi dil modeliyle çalışır; ilki on, özet yirmi saniye kadar sürer.
+
+- **Hafıza:** "Kahveyi sade içerim, bunu hatırla." Yalnızca istediğini `~/.local/share/jarvis/hafiza.json`
+  dosyasına yazar ve isteklerinle birlikte seçili modele gönderir. "Hakkımda ne biliyorsun" okur, "unut" siler.
+- **Ekran:** "Ekranımdaki hatada ne yazıyor?" Tek görüntü alır, okuması için Claude'a gönderir, siler.
+  Spectacle (KDE) ve Claude Code girişi ister.
+- **Terminale yazma:** "Claude'a testleri çalıştırmasını söyle." İsteği Arixsa penceresindeki Claude Code'a
+  yazıp gönderir. Kendi sözlerin onaysız gider; modelin eklediği sözler, `/` komutları ve düz kabuk onay
+  ister. Claude izin beklerken hiç yazmaz.
+- **Tekrarlayan hatırlatıcı:** "Her sabah dokuzda ilacımı hatırlat", "hafta içi", "her pazartesi".
+
+Yukarıdaki komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:
 
 ```bash
 jarvis --text "sesi yüzde otuz beş yap"
@@ -283,7 +295,7 @@ kodda bypass yolu olmayan bir kontrol aşılamaz.
 
 | Risk | Araçlar | Onay | Hızlı yol |
 |---|---|---|---|
-| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal,<br>ClickUp görevlerini ve Gmail'i oku | yok | ✓ |
+| düşük | saat, uygulama aç, ses, medya, parlaklık, pencere listele,<br>dosya oku/ara/listele, not al/oku/ara, hatırlatıcı kur/listele/iptal,<br>ClickUp görevlerini, Gmail'i ve Google Takvim'i oku | yok | ✓ |
 | orta | uygulama/pencere kapat, tarayıcıda tıkla ve yaz | ekrandan ya da sesle ("evet" yeter) | ✗ |
 | yüksek | program kur, dosya yaz, dosya sil, shell komutu | ekrandan (tam parametre) ya da sesle "onaylıyorum" | ✗ |
 | orta | MCP araçları | yalnızca ekrandan | ✗ |
