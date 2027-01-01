@@ -258,6 +258,10 @@ Say "günaydın" for a summary of the day: weather, calendar, mail, tasks and re
 **Screen:** ask "ekranımdaki hatada ne yazıyor" and Arixsa takes one screenshot, sends it to Claude to be
 read, and deletes it. Needs Spectacle (KDE) and a Claude Code login.
 
+**Terminals:** say "Claude'a testleri çalıştırmasını söyle" and Arixsa types the request into Claude Code
+in its own window and sends it. Your own words go without confirmation; anything the model adds, slash
+commands and plain shells ask first. It never types while Claude is waiting for a permission.
+
 **Reminders** can repeat daily or on chosen weekdays: "her sabah dokuzda ilacımı hatırlat".
 
 ---

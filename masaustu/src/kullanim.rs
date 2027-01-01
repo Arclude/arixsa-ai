@@ -275,6 +275,12 @@ struct HamOturum {
     status: String,
 }
 
+/// Sürecin o anki hali. Oturum kaydı yoksa (açılış soruları, başka ajan) `None`.
+pub fn hal(pid: u32) -> Option<Hal> {
+    let ev = PathBuf::from(std::env::var_os("HOME")?);
+    oturumlar(&ev.join(".claude/sessions"), Path::new("/proc")).into_iter().find(|o| o.pid == pid).map(|o| o.hal)
+}
+
 /// Terminalde açık Claude Code oturumları. Kapanmış olanın dosyası kalmış ve numarası
 /// başka bir sürece geçmiş olabilir; başlama anı da tutmalı.
 fn oturumlar(dizin: &Path, proc: &Path) -> Vec<Oturum> {

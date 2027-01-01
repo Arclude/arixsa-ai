@@ -220,3 +220,31 @@ async def test_baglanti_degisince_pencereye_gider(ortam) -> None:
     vy.yayinla(Olay.BILGI, metin="son")
     gelen = [await p.oku() for _ in range(2)]
     assert gelen == [{"t": "araclar", "araclar": j.baglanti}, {"t": "bilgi", "metin": "son"}]
+
+
+async def test_pencereye_soru_onde_olana_gider(ortam, monkeypatch) -> None:
+    from jarvis.pencere import PencereHatasi
+
+    s, _, _, baglan = ortam
+    monkeypatch.setattr(modul, "PENCERE_S", 0.3)
+    with pytest.raises(PencereHatasi, match="açık değil"):
+        await s.pencereye_sor("listele")
+    bir, iki = await baglan(), await baglan()
+    await bir.oku(), await iki.oku()
+    await bir.yaz({"k": "odak"})
+    await asyncio.sleep(0.05)
+    soru = asyncio.create_task(s.pencereye_sor("yaz", no=4))
+    m = await bir.oku()
+    assert (m["t"], m["islem"], m["no"]) == ("terminal", "yaz", 4)
+    await iki.yaz({"k": "terminal", "id": m["id"], "sonuc": "sahte"})  # soru ona sorulmadı
+    await asyncio.sleep(0.05)
+    await bir.yaz({"k": "terminal", "id": m["id"], "sonuc": True})
+    assert await soru is True
+    with pytest.raises(PencereHatasi, match="cevap vermedi"):
+        await s.pencereye_sor("listele")
+    await bir.oku()
+    soru = asyncio.create_task(s.pencereye_sor("listele"))
+    await bir.oku()
+    bir.yazar.close()
+    with pytest.raises(PencereHatasi, match="kapandı"):
+        await soru

@@ -361,6 +361,8 @@ phrases = [
     "hafızanda ne var", "bunu unut",
     # Ekran
     "ekranımda ne var", "şu hatada ne yazıyor", "ekrana bak",
+    # Terminaldeki ajana yazma
+    "claude'a testleri çalıştırmasını söyle", "terminale yaz", "claude'a sor",
     # Dosya işlemleri — riskli, Claude + onay üzerinden gitmeli
     "bu dosyayı sil", "dosyayı taşı", "klasörü sil", "dosyayı yeniden adlandır",
     # Serbest üretim — hızlı yolda karşılığı yok

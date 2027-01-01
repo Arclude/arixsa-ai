@@ -50,6 +50,7 @@ from .tools import (  # noqa: F401
     paket,
     shell,
     tarayici,
+    terminal,
     web,
 )
 from .tools.dokum import dokum

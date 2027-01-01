@@ -44,6 +44,19 @@ pub enum Haber {
     Dinleme { acik: bool },
     Ayarlar { ayarlar: Vec<Ayar> },
     Hazir { sesli: bool, eksik: Vec<String> },
+    /// Motorun sorusu; `cevapla` ile yanıtlanır (K-074).
+    Terminal {
+        id: u64,
+        islem: String,
+        #[serde(default)]
+        no: u64,
+        #[serde(default)]
+        pid: u32,
+        #[serde(default)]
+        metin: String,
+        #[serde(default)]
+        gonder: bool,
+    },
     /// Bağlantı yok; motorun değil bu dosyanın haberi.
     #[serde(skip)]
     Koptu,
@@ -180,6 +193,18 @@ pub fn yaz(metin: &str) -> bool {
     gonder(&json!({"k": "metin", "metin": metin}))
 }
 
+/// Birden çok pencere açıksa motor terminalleri en son öne gelene sorar.
+pub fn odak() {
+    gonder(&json!({"k": "odak"}));
+}
+
+pub fn cevapla(id: u64, sonuc: Result<Value, &str>) {
+    gonder(&match sonuc {
+        Ok(s) => json!({"k": "terminal", "id": id, "sonuc": s}),
+        Err(h) => json!({"k": "terminal", "id": id, "hata": h}),
+    });
+}
+
 pub fn konus() {
     gonder(&json!({"k": "konus"}));
 }
@@ -238,6 +263,8 @@ mod testler {
             "araclar":[{"ad":"dosya_sil","bolum":"Dosyalar","aciklama":"Siler","onay":"ister"}]}}"#;
         let Haber::Araclar { araclar } = serde_json::from_str(h).unwrap() else { panic!() };
         assert_eq!((araclar.baglantilar.len(), araclar.araclar[0].onay.as_str()), (1, "ister"));
+        let h: Haber = serde_json::from_str(r#"{"t":"terminal","id":3,"islem":"listele"}"#).unwrap();
+        assert!(matches!(h, Haber::Terminal { id: 3, gonder: false, .. }));
         assert!(serde_json::from_str::<Haber>(r#"{"t":"yeni-bir-sey"}"#).is_err());
     }
 }

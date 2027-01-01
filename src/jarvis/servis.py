@@ -4,9 +4,11 @@ Masaüstü penceresi `$XDG_RUNTIME_DIR/arixsa/motor.sock` üzerinden bağlanır.
 Protokol satır başına bir JSON nesnesi:
 
 * motor → pencere: `{"t": "durum" | "asama" | "seviye" | "kullanici" | "cevap" |
-  "hata" | "bilgi" | "dinleme" | "hazir" | "ayarlar", …}`. İlk satır her zaman `durum`dur;
+  "hata" | "bilgi" | "dinleme" | "hazir" | "ayarlar" | "terminal", …}`.
+  İlk satır her zaman `durum`dur;
   son iletiler de onun içindedir, pencere sonradan açılsa da sohbet eksik kalmaz.
-* pencere → motor: `{"k": "metin" | "konus" | "dinleme" | "ayar" | "kapat", …}`.
+* pencere → motor: `{"k": "metin" | "konus" | "dinleme" | "ayar" | "kapat" |
+  "odak" | "terminal", …}`. `terminal`, motorun aynı adlı sorusunun cevabıdır (K-074).
 
 Soket yalnızca bu kullanıcıya açıktır. Onay kapısı burada DEĞİL: riskli araçlar
 komut nereden gelirse gelsin kendi onay penceresini açar.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import itertools
 import json
 import logging
 import os
@@ -27,6 +30,7 @@ from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import pencere
 from .config import Config
 from .olaylar import Asama, Cevap, Olay, OlayVeriyolu
 from .tarayici import KOPRU
@@ -41,6 +45,7 @@ METIN_SINIRI = 8000
 # Okumayan bir pencere belleği doldurmasın.
 BEKLEYEN_SINIRI = 1024 * 1024
 GECMIS = 60
+PENCERE_S = 4.0
 
 
 def soket_dizini() -> Path:
@@ -59,6 +64,10 @@ class Servis:
         self._kilit: int | None = None
         self._sunucu: asyncio.Server | None = None
         self._yazicilar: set[asyncio.StreamWriter] = set()
+        # Birden çok pencere açıksa soru en son öne gelene gider.
+        self._ondeki: asyncio.StreamWriter | None = None
+        self._sorular: dict[int, tuple[asyncio.StreamWriter, asyncio.Future]] = {}
+        self._soru_no = itertools.count(1)
         self._gorevler: set[asyncio.Task] = set()
         self._gecmis: deque[dict[str, Any]] = deque(maxlen=GECMIS)
         self._sesli: bool | None = None  # None: motor henüz hazır değil
@@ -127,9 +136,30 @@ class Servis:
             self._araclar = yeni
             self._yay({"t": "araclar", "araclar": yeni})
 
+    async def pencereye_sor(self, islem: str, **p: Any) -> Any:
+        yazar = self._ondeki
+        if yazar is None:
+            raise pencere.PencereHatasi("Arixsa penceresi açık değil.")
+        no = next(self._soru_no)
+        cevap: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._sorular[no] = (yazar, cevap)
+        try:
+            yazar.write(_satir({**p, "t": "terminal", "id": no, "islem": islem}))
+            async with asyncio.timeout(PENCERE_S):
+                sonuc = await cevap
+        except TimeoutError:
+            raise pencere.PencereHatasi(
+                "pencere cevap vermedi; eski sürümse kapatıp yeniden açmak gerekir."
+            ) from None
+        finally:
+            self._sorular.pop(no, None)
+        if hata := sonuc.get("hata"):
+            raise pencere.PencereHatasi(str(hata)[:200])
+        return sonuc.get("sonuc")
+
     # --- pencere → motor ------------------------------------------------ #
 
-    def _komut(self, k: Any) -> None:
+    def _komut(self, k: Any, yazar: asyncio.StreamWriter) -> None:
         if not isinstance(k, dict):
             return
         match k.get("k"):
@@ -155,6 +185,12 @@ class Servis:
                     self._jarvis.dinlemeyi_ayarla(k["acik"])
             case "ayar":
                 self._ayar(k.get("ad"), k.get("deger"))
+            case "odak":
+                self._ondeki = yazar
+            case "terminal":
+                sahibi, cevap = self._sorular.get(k.get("id"), (None, None))
+                if sahibi is yazar and not cevap.done():
+                    cevap.set_result(k)
             case "kapat":
                 self._jarvis.durdur()
             case diger:
@@ -183,16 +219,22 @@ class Servis:
             return
         yazar.write(_satir(self._durum()))
         self._yazicilar.add(yazar)
+        self._ondeki = yazar
         try:
             while satir := await okur.readline():
                 try:
-                    self._komut(json.loads(satir))
+                    self._komut(json.loads(satir), yazar)
                 except ValueError:
                     log.warning("Çözümlenemeyen satır")
         except (ConnectionError, ValueError):  # ValueError: satır sınırı aşıldı
             pass
         finally:
             self._yazicilar.discard(yazar)
+            if self._ondeki is yazar:
+                self._ondeki = next(iter(self._yazicilar), None)
+            for sahibi, cevap in list(self._sorular.values()):
+                if sahibi is yazar and not cevap.done():
+                    cevap.set_result({"hata": "pencere kapandı."})
             yazar.close()
 
     # --- yaşam döngüsü -------------------------------------------------- #
@@ -254,6 +296,7 @@ async def calistir(cfg: Config) -> int:
     for s in (signal.SIGINT, signal.SIGTERM):
         dongu.add_signal_handler(s, jarvis.durdur)
     KOPRU.degisince = servis.araclari_yay
+    pencere.bagla(servis.pencereye_sor)
     try:
         await KOPRU.baslat()
     except OSError as exc:
@@ -270,6 +313,7 @@ async def calistir(cfg: Config) -> int:
             with contextlib.suppress(asyncio.CancelledError):
                 await g
     finally:
+        pencere.bagla(None)
         await KOPRU.kapat()
         await servis.kapat()
     # İstenmeden bittiyse systemd yeniden başlatsın.

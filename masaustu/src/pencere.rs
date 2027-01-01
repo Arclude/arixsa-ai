@@ -46,6 +46,8 @@ const BOSLUK: f32 = 2.0;
 const KENAR: f32 = 8.0;
 /// Motorun soketini açması beklenen en uzun süre.
 const MOTOR_SURE: Duration = Duration::from_secs(12);
+/// Terminale yazılan metinle ardından basılan Enter arasındaki süre.
+const GONDERME_ARASI: Duration = Duration::from_millis(200);
 
 struct Acik {
     uc: Arc<Uc>,
@@ -252,6 +254,9 @@ enum Mesaj {
     Tiklandi,
     SohbetOdagi(bool),
     Motor(Haber),
+    Odaklandi,
+    /// Yazılan metnin Enter'ı: terminal, içindeki program, motorun soru numarası.
+    TerminalGonder(UcNo, u32, u64),
     MotorBaslat,
     MotorKapat,
     Konus,
@@ -826,6 +831,26 @@ impl Pencere {
                 ]);
             }
             Mesaj::SohbetOdagi(o) => self.sohbette = o,
+            Mesaj::Motor(Haber::Terminal { id, islem, no, pid, metin, gonder }) => {
+                match islem.as_str() {
+                    "listele" => motor::cevapla(id, Ok(self.terminaller())),
+                    "yaz" => match self.terminale_yaz(no, pid, &metin) {
+                        // Yapıştırmayla aynı anda gelen Enter'ı ajan metnin parçası sayabiliyor.
+                        Ok(()) if gonder => {
+                            return Task::perform(tokio_bekle(GONDERME_ARASI), move |()| {
+                                Mesaj::TerminalGonder(no, pid, id)
+                            });
+                        }
+                        s => motor::cevapla(id, s.map(|()| true.into())),
+                    },
+                    _ => motor::cevapla(id, Err("pencere bu isteği tanımıyor")),
+                }
+            }
+            Mesaj::TerminalGonder(no, pid, id) => {
+                let s = self.yazilabilir(no, pid).map(|uc| uc.tusla(b"\r".to_vec()));
+                motor::cevapla(id, s.map(|()| true.into()));
+            }
+            Mesaj::Odaklandi => motor::odak(),
             Mesaj::Motor(h) => self.motor_haberi(h),
             Mesaj::MotorBaslat => {
                 motor::baslat();
@@ -860,6 +885,55 @@ impl Pencere {
             }
         }
         Task::none()
+    }
+
+    /// Açık terminaller, sol listedeki sırayla.
+    fn terminaller(&self) -> serde_json::Value {
+        let (adlar, odak) = (self.adlar(), self.odak_no());
+        let mut liste = Vec::new();
+        for b in self.sira().into_iter().filter_map(|i| self.sekmeler[i].uc()) {
+            let mut v = Vec::new();
+            sirala(b.paneller.layout(), &mut v);
+            for no in v.iter().filter_map(|p| b.paneller.get(*p)) {
+                let Some(a) = self.uclar.get(no) else { continue };
+                let s = a.uc.on_plan();
+                let hal = s.ajan().and_then(|_| kullanim::hal(s.pid)).map_or("", |h| match h {
+                    Hal::Calisiyor => "calisiyor",
+                    Hal::Bekliyor => "bekliyor",
+                    Hal::Bos => "bos",
+                });
+                liste.push(serde_json::json!({
+                    "no": no,
+                    "pid": s.pid,
+                    "ad": adlar.get(no),
+                    "program": s.ajan().unwrap_or(&s.ad),
+                    "ajan": s.ajan().is_some(),
+                    "dizin": s.dizin.as_deref().map(dizin_adi).unwrap_or_default(),
+                    "hal": hal,
+                    "onde": odak == Some(*no),
+                }));
+            }
+        }
+        liste.into()
+    }
+
+    /// Motor metni hangi program için istediyse terminalde hâlâ o olmalı; ajan izin
+    /// soruyorsa gönderilen Enter izni verirdi.
+    fn yazilabilir(&self, no: UcNo, pid: u32) -> Result<&Uc, &'static str> {
+        let a = self.uclar.get(&no).ok_or("terminal kapanmış")?;
+        if a.uc.on_plan().pid != pid {
+            return Err("terminaldeki program değişti");
+        }
+        if kullanim::hal(pid) == Some(Hal::Bekliyor) {
+            return Err("oradaki Claude izin ya da cevap bekliyor");
+        }
+        Ok(&a.uc)
+    }
+
+    fn terminale_yaz(&self, no: UcNo, pid: u32, metin: &str) -> Result<(), &'static str> {
+        let uc = self.yazilabilir(no, pid)?;
+        uc.tusla(crate::tuslar::yapistir(metin, uc.kip()));
+        Ok(())
     }
 
     fn motor_haberi(&mut self, h: Haber) {
@@ -1106,6 +1180,7 @@ impl Pencere {
                 Event::Window(
                     window::Event::Resized(b) | window::Event::Opened { size: b, .. },
                 ) => Some(Mesaj::Genislik(b.width)),
+                Event::Window(window::Event::Focused) => Some(Mesaj::Odaklandi),
                 Event::Window(window::Event::CloseRequested) => {
                     Some(Mesaj::Kapat(Kapat::Pencere))
                 }
@@ -2127,6 +2202,30 @@ mod testler {
         let _ = p.guncelle(Mesaj::Bilgi(true));
         bas(&mut p, Kisayol::Ayarlar);
         assert!(p.ayarlar && !p.bilgi);
+    }
+
+    #[test]
+    fn motor_terminale_yazar_program_degistiyse_yazmaz() {
+        let (p, _) = Pencere::yeni(Secenek {
+            komut: Some(["/bin/sh", "-c", "read x; echo \"<$x>\"; sleep 9"].map(String::from).to_vec()),
+            dizin: Some("/".into()),
+            ..Secenek::default()
+        });
+        let no = p.odak_no().unwrap();
+        let uc = p.uclar[&no].uc.clone();
+        uc.boyutla(crate::uc::Boyut { sutun: 80, satir: 20, hucre_g: 8, hucre_y: 18 });
+        let t = p.terminaller()[0].clone();
+        assert_eq!((t["no"].as_u64(), t["onde"].as_bool(), t["ajan"].as_bool()), (Some(no), Some(true), Some(false)));
+        let pid = t["pid"].as_u64().unwrap() as u32;
+        assert!(p.terminale_yaz(no, pid + 1, "x").is_err());
+        assert!(p.terminale_yaz(no + 99, pid, "x").is_err());
+        p.terminale_yaz(no, pid, "testleri\x1b çalıştır").unwrap();
+        p.yazilabilir(no, pid).unwrap().tusla(b"\r".to_vec());
+        let son = Instant::now() + Duration::from_secs(5);
+        while !uc.ekran().contains("<testleri çalıştır>") {
+            assert!(Instant::now() < son, "{}", uc.ekran());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

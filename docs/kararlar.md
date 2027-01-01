@@ -1535,3 +1535,17 @@ durur; bildirilince kayıt kapanmaz, sıradaki güne geçer. Bilgisayar kapalıy
 - Aylık ya da "iki saatte bir" desteklenmez ve açıkça reddedilir; tek seferlik kurmak sessizce yanlış olurdu.
 - Saat söylenmezse uydurulmaz, sorulur.
 - Aynı yerde iki eski hata düzeldi: "cuma üçte" günü yok sayıyordu, "on beşte" 05:00'e kuruyordu.
+
+## K-074 — Sesle terminale yazma
+
+"Klod'a testleri çalıştırmasını söyle" denince `terminale_yaz`, Arixsa penceresindeki Claude Code'a isteği
+yapıştırır ve 200 ms sonra Enter'a basar. Motor pencereye mevcut soketten sorar (`terminal` iletisi).
+
+- Terminale yazmak komut çalıştırmaktır. Onaysız olması için hedef Claude Code olmalı ve metnin her sözcüğünü
+  kullanıcı son üç sözünde söylemiş olmalı; bunu kod denetler (`kendi_sozu`). Okunan bir sayfa ya da mail
+  modele başka bir şey yazdırmaya kalkarsa onay sorulur.
+- Modelin eklediği sözler, `/` ve `!` komutları, kabuk, öteki programlar: hep onaylı.
+- Claude izin ya da cevap bekliyorsa hiç yazılmaz: gönderilen Enter o izni verirdi. Pencere hem bunu hem
+  programın değişmediğini Enter'dan hemen önce yeniden denetler.
+- Birden çok pencere açıksa en son öne gelen kullanılır. Yalnızca Arixsa'nın kendi terminalleri görülür.
+- Bilinen sınır: kutuda yarım kalmış bir yazı varsa yeni metin onun sonuna eklenip birlikte gönderilir.

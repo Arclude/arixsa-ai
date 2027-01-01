@@ -23,6 +23,7 @@ _BOLUM = {
     "hesap": "Hesaplar",
     "paket": "Sistem",
     "shell": "Sistem",
+    "terminal": "Terminaller",
 }
 _AZAMI = 160
 

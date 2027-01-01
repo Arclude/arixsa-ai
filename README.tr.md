@@ -207,6 +207,9 @@ birlikte özetler. Bu ikisi dil modeliyle çalışır; ilki on, özet yirmi sani
   dosyasına yazar ve isteklerinle birlikte seçili modele gönderir. "Hakkımda ne biliyorsun" okur, "unut" siler.
 - **Ekran:** "Ekranımdaki hatada ne yazıyor?" Tek görüntü alır, okuması için Claude'a gönderir, siler.
   Spectacle (KDE) ve Claude Code girişi ister.
+- **Terminale yazma:** "Claude'a testleri çalıştırmasını söyle." İsteği Arixsa penceresindeki Claude Code'a
+  yazıp gönderir. Kendi sözlerin onaysız gider; modelin eklediği sözler, `/` komutları ve düz kabuk onay
+  ister. Claude izin beklerken hiç yazmaz.
 - **Tekrarlayan hatırlatıcı:** "Her sabah dokuzda ilacımı hatırlat", "hafta içi", "her pazartesi".
 
 Yukarıdaki komutların hepsi hızlı yolda çözülür — API anahtarı olmadan da denenebilir:

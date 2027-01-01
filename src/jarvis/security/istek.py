@@ -19,6 +19,10 @@ def duyuldu(metin: str) -> None:
     _sozler.append(metin.replace("I", "ı").replace("İ", "i").lower())
 
 
+def sozler() -> list[str]:
+    return list(_sozler)
+
+
 def istendi_mi(desen: re.Pattern[str]) -> bool:
     return any(desen.search(s) for s in _sozler)
 
